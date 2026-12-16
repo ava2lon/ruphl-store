@@ -11,7 +11,7 @@ export async function GET(req: Request) {
   if (!seller) return err("Seller profile not found.", 404);
 
   const settings = await getSettings();
-  const comm = Number(settings.commissionPercent ?? 10);
+  const comm = Number(settings?.commissionPercent ?? 10);
 
   const products = (await dbAll("products")).filter((p: any) => p.sellerId === seller.id);
   const allOrders = await dbAll("orders");

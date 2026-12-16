@@ -1,5 +1,4 @@
 import { dbAll, dbGet, dbPut, type Rec } from "./db";
-import { seedCategories, seedCollections, seedProducts, seedReviews, seedSellers, seedSettings, seedUsers } from "./seed";
 import { earnForPaidOrder } from "./loyalty";
 import { shippingFor, formatNGN } from "./pricing";
 import { recordMovement } from "./inventory";
@@ -10,21 +9,15 @@ import { emitOrderEvent } from "./webhooks";
 let seeded = false;
 export async function ensureSeed() {
   if (seeded) return;
-  const cats = await dbAll("categories");
-  if (!cats.length) {
-    for (const c of seedCategories) await dbPut("categories", c.id, c);
-    if (process.env.SEED_DEMO !== "false") { for (const u of seedUsers) await dbPut("users", u.id, u); for (const s of seedSellers) await dbPut("sellers", s.id, s); }
-    for (const p of seedProducts) await dbPut("products", p.id, { ...p, createdAt: new Date().toISOString() });
-    for (const r of seedReviews) await dbPut("reviews", r.id, r);
-    await dbPut("settings", "main", seedSettings);
-  }
-  if (!(await dbAll("collections")).length) { for (const c of seedCollections) await dbPut("collections", c.id, c); }
+  // No automatic mock-data seeding. Collections are initialized by administrators
+  // through the admin dashboard; products, sellers, users, reviews and settings
+  // are created via real registration, onboarding and product-submission flows.
   seeded = true;
 }
 export const publicUser = (u: Rec) => ({ id: u.id, name: u.name, email: u.email, role: u.role, emailVerified: Boolean(u.emailVerified), phone: u.phone || "", address: u.address || null, wishlist: u.wishlist || [], referralCode: u.referralCode || "", loyaltyPoints: u.loyaltyPoints || 0, createdAt: u.createdAt });
 export async function getCategories() { await ensureSeed(); return (await dbAll("categories")).filter((c: any) => c.active !== false).sort((a: any, b: any) => a.name.localeCompare(b.name)); }
 export async function getAllCategories() { await ensureSeed(); return await dbAll("categories"); }
-export async function getSettings() { await ensureSeed(); return (await dbGet("settings", "main")) || seedSettings; }
+export async function getSettings() { await ensureSeed(); return (await dbGet("settings", "main")) || null; }
 export async function getSellerForUser(userId: string) { await ensureSeed(); const ss = await dbAll("sellers"); return ss.find((s: any) => s.userId === userId) || null; }
 export async function getSellers() { await ensureSeed(); return await dbAll("sellers"); }
 export function variantPrice(p: any, v: any) { return p.price + (v?.modifier || 0); }

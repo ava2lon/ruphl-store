@@ -25,6 +25,7 @@ export function cleanProduct(b: any, existing?: any) {
   });
   if (!variants.length) variants.push({ id: "v_standard", label: "Standard", colorName: "Standard", hex: "#e3e4e6", modifier: 0, stock: 0, sku: "RPH-STD" });
   const imgs = (Array.isArray(b.images) ? b.images : existing?.images || []).map(String).filter(Boolean).slice(0, 6);
+  if (!imgs.length) return null;
   if (imgs.some((u: string) => (u.startsWith("data:") && u.length > MAX_DATA_URL_CHARS) || u.length > 4096)) return null;
   const compareAt = b.compareAt ? Math.round(Number(b.compareAt)) : (existing?.compareAt ?? null);
   return {

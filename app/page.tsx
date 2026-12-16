@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ChevronRight, Truck, ShieldCheck, CreditCard, Headset, RefreshCcw } from "lucide-react";
-import { getProducts, getCategories, getProductBySlug } from "@/lib/data";
+import { getProducts, getCategories } from "@/lib/data";
 import { listCollections, resolveCollection, trendingProducts } from "@/lib/discovery";
 import { formatNGN } from "@/lib/pricing";
 import ProductCard from "@/components/ProductCard";
@@ -25,7 +25,7 @@ function RailCard({ p }: { p: any }) {
 export default async function Home() {
   const [latest, featured, deals, cats, heroP, bookP, audioP, watchP, trending, cols] = await Promise.all([
     getProducts({ isNew: true, limit: 8 }), getProducts({ featured: true, limit: 6 }), getProducts({ deals: true, limit: 8 }),
-    getCategories(), getProductBySlug("ruphl-one"), getProductBySlug("arc-book-14"), getProductBySlug("auralite-pro"), getProductBySlug("orbit-watch-s2"),
+    getCategories(), getProducts({ featured: true, limit: 1 }).then(r => r.products[0] || null), getProducts({ isNew: true, limit: 1 }).then(r => r.products[0] || null), getProducts({ deals: true, limit: 1 }).then(r => r.products[0] || null), getProducts({ featured: true, limit: 2 }).then(r => r.products[1] || null),
     trendingProducts(8), listCollections(),
   ]);
   const collectionRails = await Promise.all(cols.slice(0, 4).map(async (c: any) => ({ col: c, products: await resolveCollection(c, 8) })));

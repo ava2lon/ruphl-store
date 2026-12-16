@@ -17,7 +17,7 @@ export async function GET() {
   const paid = orders.filter((o: any) => ["PROCESSING", "SHIPPED", "DELIVERED", "PAID"].includes(o.status));
   const gross = paid.reduce((s: number, o: any) => s + o.total, 0);
   return ok({
-    stats: { users: users.length, sellers: sellers.length, pendingSellers: sellers.filter((s: any) => s.status === "PENDING").length, products: products.length, pendingProducts: products.filter((p: any) => p.status === "PENDING_REVIEW").length, orders: orders.length, gross, commissionEarned: Math.round(gross * Number(settings.commissionPercent || 10) / 100), reviews: reviews.length },
+    stats: { users: users.length, sellers: sellers.length, pendingSellers: sellers.filter((s: any) => s.status === "PENDING").length, products: products.length, pendingProducts: products.filter((p: any) => p.status === "PENDING_REVIEW").length, orders: orders.length, gross, commissionEarned: Math.round(gross * Number(settings?.commissionPercent || 10) / 100), reviews: reviews.length },
     users: users.map((x: any) => ({ id: x.id, name: x.name, email: x.email, role: x.role, createdAt: x.createdAt })),
     sellers, products, orders: orders.sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt))), categories, settings,
     coupons: await dbAll("coupons"),
@@ -84,9 +84,9 @@ export async function POST(req: Request) {
     const allRules = [rules.defaultPercent, ...Object.values(rules.byCategory || {}), ...Object.values(rules.bySeller || {})];
     if (!allRules.every(validRule)) return err("Commission rules must be percentages 0–90 or fixed NGN amounts ≥ 0.");
     const cur = await getSettings();
-    const merged = { ...(((cur as any).commissionRules) || {}), ...rules };
+    const merged = { ...(((cur as any)?.commissionRules) || {}), ...rules };
     if (rules.defaultPercent !== undefined) merged.defaultPercent = Number(rules.defaultPercent);
-    await dbPut("settings", "main", { ...cur, commissionRules: merged, commissionPercent: Number(merged.defaultPercent ?? cur.commissionPercent ?? 10) });
+    await dbPut("settings", "main", { ...cur || {}, commissionRules: merged, commissionPercent: Number(merged.defaultPercent ?? cur?.commissionPercent ?? 10) });
     await audit(u.id, u.role, "settings.commission_rules_changed", "settings", "main", { rules: merged });
     return ok({ done: true, commissionRules: merged });
   }

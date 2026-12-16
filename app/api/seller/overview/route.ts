@@ -10,7 +10,7 @@ export async function GET() {
   await ensureSeed(); const user = await getSessionUser();
   if (!user || user.role !== "SELLER") return err("Seller access required.", 403);
   const seller = await getSellerForUser(user.id); if (!seller) return err("Seller profile not found.", 404);
-  const settings = await getSettings(); const comm = Number(settings.commissionPercent ?? 10);
+  const settings = await getSettings(); const comm = Number(settings?.commissionPercent ?? 10);
   const products = (await dbAll("products")).filter((p: any) => p.sellerId === seller.id);
   const allOrders = await dbAll("orders");
   const orders = allOrders.filter((o: any) => o.items.some((i: any) => i.sellerId === seller.id));
