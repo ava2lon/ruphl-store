@@ -43,6 +43,11 @@ export default function SellerPage() {
     if (tab === "api") loadApiKeys();
   }, [tab, loadApiKeys]);
 
+  if (!user) return <main className="wrap"><div className="empty-state"><StoreIcon size={40} color="#86868b" /><h2>Sellers sign in here.</h2><p className="muted">Open a store to list products on RUPHL.</p><div style={{ display: "flex", gap: 10, justifyContent: "center", marginTop: 16 }}><Link href="/auth/login?next=/seller" className="btn">Sign in</Link><Link href="/auth/register?role=seller" className="btn btn-outline">Become a seller</Link></div></div></main>;
+  if (user.role !== "SELLER" && user.role !== "ADMIN") return <main className="wrap"><div className="empty-state"><StoreIcon size={40} color="#86868b" /><h2>Seller access required.</h2><p className="muted">Create a seller account to open your store.</p><Link href="/auth/register?role=seller" className="btn" style={{ marginTop: 14 }}>Become a seller</Link></div></main>;
+  if (error) return <main className="wrap"><div className="empty-state"><h2>{error}</h2><Link href="/auth/register?role=seller" className="btn" style={{ marginTop: 14 }}>Register as a seller</Link></div></main>;
+  if (!data || !data.seller) return <main className="wrap-wide" style={{ padding: 40 }}><div className="skel" style={{ height: 320 }} /></main>;
+
   const s = data.seller;
   const st = data.stats;
   const maxRev = Math.max(1, ...(data.productSales || []).map((x: any) => x.revenue));
