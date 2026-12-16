@@ -3,5 +3,9 @@ node_modules
 out
 build
 .env*
+!.env.example
 .vercel
 *.tsbuildinfo
+data/store.json
+data/store.json.tmp
+*.log

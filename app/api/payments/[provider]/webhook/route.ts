@@ -1,0 +1,30 @@
+import { dbAll } from "@/lib/db";
+import { ensureSeed, markOrderPaid } from "@/lib/data";
+import { err, ok } from "@/lib/api";
+import { paystackWebhookValid, flutterwaveVerify } from "@/lib/payments";
+export async function POST(req: Request, { params }: { params: Promise<{ provider: string }> }) {
+  await ensureSeed(); const { provider } = await params;
+  const raw = await req.text();
+  let evt: any = {}; try { evt = JSON.parse(raw); } catch {}
+  if (provider === "paystack") {
+    if (!paystackWebhookValid(raw, req.headers.get("x-paystack-signature"))) return err("Invalid signature.", 401);
+    if (evt.event !== "charge.success") return ok({ received: true });
+    const reference = evt.data?.reference; const amount = evt.data?.amount;
+    const order = (await dbAll("orders")).find((o: any) => o.payment?.reference === reference);
+    if (!order) return ok({ received: true });
+    if (amount !== Math.round(order.total * 100)) return err("Amount mismatch.", 402);
+    await markOrderPaid(order, "paystack", reference); return ok({ received: true });
+  }
+  if (provider === "flutterwave") {
+    const secretHash = process.env.FLUTTERWAVE_WEBHOOK_SECRET;
+    if (secretHash && req.headers.get("verif-hash") !== secretHash) return err("Invalid signature.", 401);
+    const txId = evt?.data?.id || evt?.id; if (!txId) return ok({ received: true });
+    try {
+      const v: any = await flutterwaveVerify(String(txId));
+      const order = (await dbAll("orders")).find((o: any) => o.payment?.reference === v.reference);
+      if (order && v.success && Number(v.amountNGN) === Number(order.total)) await markOrderPaid(order, "flutterwave", v.reference);
+    } catch { return err("Verification failed.", 502); }
+    return ok({ received: true });
+  }
+  return err("Unknown provider.", 404);
+}
