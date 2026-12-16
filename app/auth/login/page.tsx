@@ -25,6 +25,7 @@ function Form() {
       <form onSubmit={submit}>
         <div className="field-block"><label htmlFor="email">Email</label><input id="email" className="input" type="email" required autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" /></div>
         <div className="field-block"><label htmlFor="password">Password</label><input id="password" className="input" type="password" required autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Your password" /></div>
+        <p style={{ textAlign: "right", margin: "0 0 14px" }}><Link href="/auth/forgot-password" className="chevron-link" style={{ fontSize: 14 }}>Forgot password?</Link></p>
         <button className="btn" style={{ width: "100%", padding: "14px 22px" }} disabled={busy}>{busy ? "Signing in…" : "Sign In"}</button>
       </form>
       <p className="small muted" style={{ textAlign: "center", marginTop: 20 }}>New to RUPHL? <Link href="/auth/register" className="chevron-link" style={{ fontSize: 14 }}>Create an account</Link></p>

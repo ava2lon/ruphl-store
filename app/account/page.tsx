@@ -38,11 +38,17 @@ export default function AccountPage() {
     if (!r.ok) { showToast(j.error || "Could not cancel"); return; }
     setOrders(orders.map(o => o.id === id ? j.order : o)); showToast("Order cancelled");
   }
+  async function resendVerification() {
+    const r = await fetch("/api/auth/resend-verification", { method: "POST" });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast(j.error || "Could not resend verification email"); return; }
+    showToast(j.message || "Verification email sent");
+  }
   const set = (k: string) => (e: any) => setProfile({ ...profile, [k]: e.target.value });
   return (
     <main className="wrap-wide" style={{ paddingBottom: 90 }}>
       <div className="page-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "end", flexWrap: "wrap", gap: 16 }}>
-        <div><h1 style={{ marginBottom: 6 }}>Hello, {(user.name || "").split(" ")[0]}.</h1><p>{user.email} · {user.role === "SELLER" ? "Seller account" : user.role === "ADMIN" ? "Admin account" : "Buyer account"}</p></div>
+        <div><h1 style={{ marginBottom: 6 }}>Hello, {(user.name || "").split(" ")[0]}.</h1><p>{user.email} · {user.role === "SELLER" ? "Seller account" : user.role === "ADMIN" ? "Admin account" : "Buyer account"}</p>{user.emailVerified === false && <p className="small" style={{ marginTop: 8 }}>Your email isn’t verified yet. <button type="button" onClick={resendVerification} className="chevron-link" style={{ fontSize: 13 }}>Resend verification email</button></p>}</div>
         <button className="btn btn-outline btn-sm" onClick={async () => { await logout(); router.push("/"); }}><LogOut size={15} /> Sign out</button>
       </div>
       <div className="tabs" role="tablist">

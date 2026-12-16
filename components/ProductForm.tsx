@@ -22,12 +22,19 @@ export default function ProductForm({ initial, productId }: { initial?: any; pro
     if (initial.specs?.length) setSpecs(initial.specs);
   }
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
-  function onFiles(e: React.ChangeEvent<HTMLInputElement>) {
+  async function onFiles(e: React.ChangeEvent<HTMLInputElement>) {
     const files = [...(e.target.files || [])].slice(0, 4);
-    files.forEach(file => {
-      if (file.size > 2 * 1024 * 1024) { showToast(file.name + " is over 2MB"); return; }
-      const rd = new FileReader(); rd.onload = () => setImagesText(t => [t, String(rd.result)].filter(Boolean).join("\n")); rd.readAsDataURL(file);
-    });
+    for (const file of files) {
+      if (file.size > 2 * 1024 * 1024) { showToast(file.name + " is over 2MB"); continue; }
+      const dataUrl = await new Promise<string>((resolve, reject) => { const rd = new FileReader(); rd.onload = () => resolve(String(rd.result)); rd.onerror = reject; rd.readAsDataURL(file); });
+      let url = dataUrl;
+      try {
+        const r = await fetch("/api/uploads", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: file.name, mime: file.type, dataUrl }) });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.url) url = j.url; else if (j.error) showToast(j.error);
+      } catch { /* keep the validated inline data URL */ }
+      setImagesText(t => [t, url].filter(Boolean).join("\n"));
+    }
   }
   async function submit(ev: React.FormEvent) {
     ev.preventDefault(); setBusy(true); setError("");

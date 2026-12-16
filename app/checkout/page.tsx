@@ -8,7 +8,7 @@ import { formatNGN, shippingFor } from "@/lib/pricing";
 export default function CheckoutPage() {
   const { cart, subtotal, user, refresh, showToast } = useStore(); const router = useRouter();
   const [addr, setAddr] = useState({ fullName: "", email: "", phone: "", line1: "", line2: "", city: "", state: "", country: "Nigeria" });
-  const [method, setMethod] = useState("standard"); const [provider, setProvider] = useState("paystack");
+  const [method, setMethod] = useState("standard"); const [provider, setProvider] = useState("paystack"); const [coupon, setCoupon] = useState("");
   const [error, setError] = useState(""); const [busy, setBusy] = useState(false); const [note, setNote] = useState("");
   const [syncedFor, setSyncedFor] = useState("");
   if (user && syncedFor !== user.id) {
@@ -20,7 +20,7 @@ export default function CheckoutPage() {
   if (!cart.length && !busy && !note) return <main className="wrap"><div className="empty-state"><h2>Your bag is empty.</h2><p className="muted">Add something you love first.</p><Link href="/store" className="btn" style={{ marginTop: 14 }}>Continue shopping</Link></div></main>;
   async function placeOrder(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError(""); setNote("");
-    const r = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address: addr, email: addr.email, shippingMethod: method, provider }) });
+    const r = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address: addr, email: addr.email, shippingMethod: method, provider, couponCode: coupon.trim() || undefined }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { setBusy(false); setError(j.error || "Could not create your order."); return; }
     const orderId = j.order.id;
@@ -70,6 +70,7 @@ export default function CheckoutPage() {
             {cart.map((i: any) => <div key={i.productId + i.variantId} className="row-between small" style={{ padding: "7px 0", gap: 10 }}><span>{i.name} <span className="muted">× {i.qty}</span></span><span>{formatNGN(i.price * i.qty)}</span></div>)}
             <div className="row-between" style={{ padding: "8px 0" }}><span className="muted">Subtotal</span><span>{formatNGN(subtotal)}</span></div>
             <div className="row-between" style={{ padding: "8px 0" }}><span className="muted">Delivery</span><span>{shipping === 0 ? "Free" : formatNGN(shipping)}</span></div>
+            <div className="field-block" style={{ marginTop: 10 }}><label htmlFor="coupon">Coupon code <span className="hint">(optional — validated when your order is placed)</span></label><input id="coupon" className="input" value={coupon} onChange={e => setCoupon(e.target.value)} placeholder="e.g. WELCOME10" autoComplete="off" /></div>
             <div className="row-between" style={{ padding: "12px 0", borderTop: "1px solid var(--line)" }}><b>Total</b><b>{formatNGN(subtotal + shipping)}</b></div>
             <button className="btn" style={{ width: "100%", padding: "15px 22px", fontSize: 16 }} disabled={busy}>{busy ? "Processing…" : `Pay ${formatNGN(subtotal + shipping)}`}</button>
             <p className="tiny muted" style={{ marginTop: 12, lineHeight: 1.6 }}>By placing this order you agree to RUPHL’s terms. If the payment provider is not yet configured on this deployment, your order will be saved as <b>pending payment</b> — no charge is made.</p>
