@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ChevronRight, SlidersHorizontal } from "lucide-react";
 import type { Metadata } from "next";
-import { getProducts, getCategories, brands } from "@/lib/data";
+import { getProducts, getCategories, getBrands } from "@/lib/data";
 import ProductCard from "@/components/ProductCard";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +13,7 @@ export async function generateMetadata({ searchParams }: { searchParams: Promise
 const PAGE_SIZE = 9;
 export default async function StorePage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
-  const cats = await getCategories(); const brandList = await brands();
+  const cats = await getCategories(); const brandList = await getBrands();
   const cat = cats.find((c: any) => c.slug === sp.category);
   const filter = sp.filter;
   const page = Math.max(1, Number(sp.page || 1));
@@ -58,30 +58,17 @@ export default async function StorePage({ searchParams }: { searchParams: Promis
             <h4>Brand</h4>
             <label><input type="radio" name="brand" value="" defaultChecked={!sp.brand} /> All brands</label>
             {brandList.map((b: string) => <label key={b}><input type="radio" name="brand" value={b} defaultChecked={sp.brand === b} /> {b}</label>)}
-            <h4>Max price (NGN)</h4>
-            <div className="range-row"><input className="input" name="maxPrice" type="number" min="1000" step="1000" placeholder="e.g. 500000" defaultValue={sp.maxPrice || ""} aria-label="Maximum price" /></div>
-            <h4>Availability</h4>
+            <h4>Price</h4>
+            <input type="number" name="maxPrice" placeholder="Max price (₦)" step="1000" min="0" defaultValue={sp.maxPrice || ""} style={{ width: "100%", padding: 8, borderRadius: 8, border: "1px solid var(--line)", background: "var(--card)" }} />
             <label><input type="checkbox" name="inStock" value="1" defaultChecked={sp.inStock === "1"} /> In stock only</label>
-            <h4>Sort by</h4>
-            <select className="select" name="sort" defaultValue={sp.sort || "featured"} aria-label="Sort products">
-              <option value="featured">Featured</option><option value="newest">Newest</option><option value="price-asc">Price: Low to High</option><option value="price-desc">Price: High to Low</option><option value="rating">Top rated</option>
-            </select>
-            <button className="btn" type="submit" style={{ width: "100%", marginTop: 22 }}>Apply filters</button>
-            <Link href="/store" className="btn btn-ghost" style={{ width: "100%" }}>Clear all</Link>
+            <h4>Sort</h4>
+            <select name="sort" defaultValue={sp.sort || "featured"}><option value="featured">Featured</option><option value="price-asc">Price: Low to High</option><option value="price-desc">Price: High to Low</option><option value="rating">Top Rated</option><option value="newest">Newest</option></select>
+            <button type="submit" className="btn btn-sm" style={{ width: "100%", marginTop: 8 }}>Apply</button>
           </form>
-          <div>
-            {products.length === 0 ? (
-              <div className="empty-state"><h2>No products match those filters.</h2><p className="muted">Try a different search, category or price.</p><Link href="/store" className="btn" style={{ marginTop: 16 }}>Clear filters</Link></div>
-            ) : (
-              <div className="grid-products">{products.map((p: any) => <ProductCard key={p.id} p={p} />)}</div>
-            )}
-            {pages > 1 && (
-              <nav aria-label="Pagination" style={{ display: "flex", gap: 8, justifyContent: "center", marginTop: 36 }}>
-                {Array.from({ length: pages }, (_, i) => i + 1).map(pn => <Link key={pn} href={linkFor(pn)} className={`chip ${pn === page ? "on" : ""}`} aria-current={pn === page ? "page" : undefined}>{pn}</Link>)}
-              </nav>
-            )}
-          </div>
+          <div className="grid-products">{products.map((p: any) => <ProductCard key={p.id} p={p} />)}</div>
+          {products.length === 0 && <div className="empty" style={{ gridColumn: "1 / -1", textAlign: "center", padding: 64 }}><p style={{ color: "var(--muted)" }}>No products match your filters.</p></div>}
         </div>
+        {pages > 1 && <nav className="pagination" aria-label="Pagination">{Array.from({ length: pages }, (_, i) => i + 1).map((p) => <Link key={p} href={linkFor(p)} className={p === page ? "on" : ""}>{p}</Link>)}</nav>}
       </div>
     </main>
   );

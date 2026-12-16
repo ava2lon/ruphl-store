@@ -1,29 +1,100 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { LayoutDashboard, Package, ShoppingBag, Store as StoreIcon, Plus, Pencil, Trash2, TrendingUp, AlertTriangle, Banknote } from "lucide-react";
+import { LayoutDashboard, Package, ShoppingBag, Store as StoreIcon, Plus, Pencil, Trash2, TrendingUp, AlertTriangle, Banknote, Key, Copy, EyeOff, ExternalLink } from "lucide-react";
 import { useStore } from "@/components/StoreContext";
 import { formatNGN } from "@/lib/pricing";
 
 export default function SellerPage() {
   const { user, showToast } = useStore();
-  const [data, setData] = useState<any>(null); const [error, setError] = useState(""); const [tab, setTab] = useState("overview");
+  const [data, setData] = useState<any>(null);
+  const [error, setError] = useState("");
+  const [tab, setTab] = useState("overview");
   const [storeForm, setStoreForm] = useState({ storeName: "", description: "", bannerUrl: "", logoUrl: "" });
   const [bankForm, setBankForm] = useState({ bankName: "", bankCode: "", accountNumber: "", accountName: "" });
   const [payoutAmount, setPayoutAmount] = useState("");
   const [promoForm, setPromoForm] = useState({ code: "", type: "percent", value: "", maxDiscount: "", minOrder: "", category: "" });
+  const [apiKeys, setApiKeys] = useState<any[]>([]);
+  const [apiKeyLoading, setApiKeyLoading] = useState(false);
+  const [apiKeyName, setApiKeyName] = useState("");
+  const [apiKeyScopes, setApiKeyScopes] = useState<string[]>([]);
+  const [revealedKey, setRevealedKey] = useState<string | null>(null);
+  const [revealedKeyId, setRevealedKeyId] = useState<string | null>(null);
+
   const load = useCallback(async () => {
-    const r = await fetch("/api/seller/overview"); const j = await r.json().catch(() => ({}));
+    const r = await fetch("/api/seller/overview");
+    const j = await r.json().catch(() => ({}));
     if (!r.ok) { setError(j.error || "Seller dashboard unavailable."); return; }
-    setData(j); setStoreForm({ storeName: j.seller.storeName || "", description: j.seller.description || "", bannerUrl: j.seller.bannerUrl || "", logoUrl: j.seller.logoUrl || "" });
+    setData(j);
+    setStoreForm({ storeName: j.seller.storeName || "", description: j.seller.description || "", bannerUrl: j.seller.bannerUrl || "", logoUrl: j.seller.logoUrl || "" });
   }, []);
   useEffect(() => { if (user) load(); }, [user?.id, load]); // eslint-disable-line
-  if (!user) return <main className="wrap"><div className="empty-state"><StoreIcon size={40} color="#86868b" /><h2>Sellers sign in here.</h2><p className="muted">Open a store to list products on RUPHL.</p><div style={{ display: "flex", gap: 10, justifyContent: "center", marginTop: 16 }}><Link href="/auth/login?next=/seller" className="btn">Sign in</Link><Link href="/auth/register?role=seller" className="btn btn-outline">Become a seller</Link></div></div></main>;
-  if (user.role !== "SELLER" && user.role !== "ADMIN") return <main className="wrap"><div className="empty-state"><StoreIcon size={40} color="#86868b" /><h2>Seller access required.</h2><p className="muted">Create a seller account to open your store.</p><Link href="/auth/register?role=seller" className="btn" style={{ marginTop: 14 }}>Become a seller</Link></div></main>;
-  if (error) return <main className="wrap"><div className="empty-state"><h2>{error}</h2><Link href="/auth/register?role=seller" className="btn" style={{ marginTop: 14 }}>Register as a seller</Link></div></main>;
-  if (!data) return <main className="wrap-wide" style={{ padding: 40 }}><div className="skel" style={{ height: 320 }} /></main>;
-  const s = data.seller; const st = data.stats;
-  const maxRev = Math.max(1, ...data.productSales.map((x: any) => x.revenue));
+
+  const loadApiKeys = useCallback(async () => {
+    setApiKeyLoading(true);
+    const r = await fetch("/api/seller/api-keys");
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) setApiKeys(j.keys || []);
+    setApiKeyLoading(false);
+  }, []);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (tab === "api") loadApiKeys();
+  }, [tab, loadApiKeys]);
+
+  const s = data.seller;
+  const st = data.stats;
+  const maxRev = Math.max(1, ...(data.productSales || []).map((x: any) => x.revenue));
+
+  async function createApiKey(e: React.FormEvent) {
+    e.preventDefault();
+    const scopes = apiKeyScopes.filter(Boolean);
+    if (!scopes.length) { showToast("Select at least one scope"); return; }
+    const r = await fetch("/api/seller/api-keys", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: apiKeyName || "Default Key", scopes })
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast(j.error || "Could not create API key"); return; }
+    setRevealedKey(j.key.rawKey);
+    setRevealedKeyId(j.key.id);
+    setApiKeyName("");
+    setApiKeyScopes([]);
+    showToast("API key created — copy it now, it won't be shown again");
+    loadApiKeys();
+  }
+
+  async function revokeKey(id: string) {
+    if (!confirm("Revoke this API key? Integrations using it will stop working.")) return;
+    const r = await fetch(`/api/seller/api-keys/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "revoke" })
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast(j.error || "Could not revoke key"); return; }
+    if (revealedKeyId === id) setRevealedKey(null);
+    showToast("API key revoked");
+    loadApiKeys();
+  }
+
+  async function regenerateKey(id: string) {
+    if (!confirm("Regenerate this API key? The old key will be revoked and integrations will stop working.")) return;
+    const r = await fetch(`/api/seller/api-keys/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "regenerate" })
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast(j.error || "Could not regenerate key"); return; }
+    setRevealedKey(j.key.rawKey);
+    setRevealedKeyId(j.key.id);
+    showToast("API key regenerated — copy the new key now");
+    loadApiKeys();
+  }
+
   async function patchOrder(id: string, status: string, tracking?: string) {
     const r = await fetch(`/api/orders/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status, tracking }) });
     const j = await r.json().catch(() => ({})); if (!r.ok) { showToast(j.error || "Could not update order"); return; }
@@ -41,7 +112,7 @@ export default function SellerPage() {
   async function deletePromotion(id: string) { const r = await fetch(`/api/seller/promotions?id=${id}`, { method: "DELETE" }); if (r.ok) { showToast("Promotion deleted"); load(); } }
   async function saveBank(e: React.FormEvent) { e.preventDefault(); const r = await fetch("/api/seller/payout-profile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(bankForm) }); const j = await r.json().catch(() => ({})); if (!r.ok) { showToast(j.error || "Could not save bank details"); return; } showToast("Payout bank saved"); setBankForm({ bankName: "", bankCode: "", accountNumber: "", accountName: "" }); load(); }
   async function requestPayout(e: React.FormEvent) { e.preventDefault(); const amount = Math.round(Number(payoutAmount)); if (!(amount > 0)) { showToast("Enter a payout amount"); return; } const r = await fetch("/api/seller/payouts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ amount, idempotencyKey: `po_${Date.now()}_${Math.random().toString(36).slice(2, 8)}` }) }); const j = await r.json().catch(() => ({})); if (!r.ok) { showToast(j.error || "Could not request payout"); return; } showToast("Payout requested — admin review pending"); setPayoutAmount(""); load(); }
-  const side = [{ id: "overview", label: "Overview", icon: <LayoutDashboard size={17} /> }, { id: "products", label: "Products", icon: <Package size={17} /> }, { id: "orders", label: "Orders", icon: <ShoppingBag size={17} /> }, { id: "store", label: "Store profile", icon: <StoreIcon size={17} /> }, { id: "payouts", label: "Payouts", icon: <Banknote size={17} /> }, { id: "promotions", label: "Promotions", icon: <TrendingUp size={17} /> }];
+  const side = [{ id: "overview", label: "Overview", icon: <LayoutDashboard size={17} /> }, { id: "products", label: "Products", icon: <Package size={17} /> }, { id: "orders", label: "Orders", icon: <ShoppingBag size={17} /> }, { id: "store", label: "Store profile", icon: <StoreIcon size={17} /> }, { id: "payouts", label: "Payouts", icon: <Banknote size={17} /> }, { id: "promotions", label: "Promotions", icon: <TrendingUp size={17} /> }, { id: "api", label: "API &amp; Integrations", icon: <ExternalLink size={17} /> }];
   return (
     <div className="dash">
       <aside className="dash-side">
@@ -49,6 +120,7 @@ export default function SellerPage() {
         <h2 style={{ fontSize: 19, margin: "6px 12px 18px" }}>{s.storeName}</h2>
         {side.map(x => <a key={x.id} href="#" className={tab === x.id ? "on" : ""} onClick={e => { e.preventDefault(); setTab(x.id); }}>{x.icon} {x.label}</a>)}
         <Link href={`/store?sellerId=${s.id}`}><StoreIcon size={17} /> View storefront</Link>
+        <Link href="/developers" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--blue)", marginTop: 10, padding: "0 12px" }}><ExternalLink size={14} /> Developer docs</Link>
       </aside>
       <main className="dash-main">
         {s.status !== "APPROVED" && <div className="err" style={{ background: "#fff7e8", borderColor: "#f0d9ae", color: "#7a4d00" }}><b>Your store is {s.status.toLowerCase()}.</b> {s.status === "PENDING" ? "RUPHL admin is reviewing your application. You’ll be able to list products once approved." : "Please contact support@ruphl.store."}</div>}
@@ -159,6 +231,95 @@ export default function SellerPage() {
             {(data.promotions || []).length === 0 ? <p className="muted small">No promotions yet.</p> : <table className="tbl"><thead><tr><th>Code</th><th>Discount</th><th>Scope</th><th>Used</th><th></th></tr></thead><tbody>
               {data.promotions.map((c: any) => <tr key={c.id}><td><b>{c.code}</b></td><td>{c.type === "fixed" ? formatNGN(c.value) : `${c.value}%`}</td><td className="small">{c.scopeCategory ? `Category: ${c.scopeCategory}` : "Whole store"}</td><td>{c.usedCount || 0}</td><td><button className="icon-btn" aria-label={`Delete ${c.code}`} onClick={() => deletePromotion(c.id)}><Trash2 size={16} /></button></td></tr>)}
             </tbody></table>}
+          </div>
+        </>}
+        {tab === "api" && <>
+          <h1 style={{ fontSize: 28, marginTop: 0 }}>API &amp; Integrations</h1>
+          <p className="muted small" style={{ marginBottom: 22 }}>Connect RUPHL to n8n, Make, Zapier, or custom applications. Each API key is unique to your store and can never access another seller&apos;s data.</p>
+
+          {revealedKey && revealedKeyId && (
+            <div style={{ background: "#fff7e8", border: "1px solid #f0d9ae", borderRadius: "var(--radius-card)", padding: 16, marginBottom: 20 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
+                <Key size={16} color="#7a4d00" />
+                <b style={{ color: "#7a4d00", fontSize: 13 }}>New API key created — copy it now</b>
+              </div>
+              <div style={{ background: "#000", color: "#fff", borderRadius: 8, padding: 12, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12, overflowX: "auto", display: "flex", alignItems: "center", gap: 8 }}>
+                <code style={{ flex: 1 }}>{revealedKey}</code>
+                <button onClick={() => {
+                  navigator.clipboard.writeText(revealedKey || "").then(() => showToast("Key copied to clipboard"));
+                }} className="btn btn-sm btn-outline" style={{ fontSize: 11, padding: "6px 10px" }}>Copy</button>
+              </div>
+              <p style={{ color: "#7a4d00", fontSize: 12, margin: "8px 0 0" }}>Warning: this key is shown only once. Store it securely.</p>
+            </div>
+          )}
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20, marginBottom: 24 }}>
+            <div className="panel">
+              <h3 style={{ marginTop: 0, fontSize: 16 }}>Generate new API key</h3>
+              <p className="muted small" style={{ marginBottom: 12 }}>Keys are shown once at creation time.</p>
+              <form onSubmit={createApiKey} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <div className="field-block"><label>Key name</label><input className="input" required value={apiKeyName} onChange={e => setApiKeyName(e.target.value)} placeholder="n8n inventory sync" /></div>
+                <div className="field-block"><label>Scopes</label>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                    {["products:read", "products:write", "inventory:read", "inventory:write", "orders:read", "orders:fulfill", "analytics:read", "webhooks:manage"].map(scope => (
+                      <label key={scope} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, cursor: "pointer" }}>
+                        <input type="checkbox" checked={apiKeyScopes.includes(scope)} onChange={e => {
+                          setApiKeyScopes(e.target.checked ? [...apiKeyScopes, scope] : apiKeyScopes.filter(s => s !== scope));
+                        }} />
+                        {scope}
+                      </label>
+                    ))}
+                  </div>
+                  <p className="tiny muted" style={{ marginTop: 6 }}>Grant only the scopes your integration needs.</p>
+                </div>
+                <button className="btn btn-sm" type="submit" disabled={apiKeyLoading}>{apiKeyLoading ? "Creating…" : "Generate key"}</button>
+              </form>
+            </div>
+            <div className="panel">
+              <h3 style={{ marginTop: 0, fontSize: 16 }}>Your API keys</h3>
+              <p className="muted small" style={{ marginBottom: 12 }}>
+                <Link href="/developers" className="btn btn-ghost btn-sm" style={{ fontSize: 11 }}>View developer docs &rarr;</Link>
+              </p>
+              {apiKeyLoading ? <div className="skel" style={{ height: 200, width: "100%" }} /> : (
+                apiKeys.length === 0 ? <p className="muted small">No API keys yet. Generate one to connect n8n, Make, or custom apps.</p> : (
+                  <div style={{ overflowX: "auto" }}>
+                    <table className="tbl" style={{ fontSize: 12 }}>
+                      <thead>
+                        <tr><th>Name</th><th>Prefix</th><th>Scopes</th><th>Status</th><th>Last used</th><th></th></tr>
+                      </thead>
+                      <tbody>
+                        {apiKeys.map(k => (
+                          <tr key={k.id}>
+                            <td><b>{k.name}</b></td>
+                            <td style={{ fontFamily: "ui-monospace, monospace", fontSize: 11 }}>{k.keyPrefix}</td>
+                            <td className="small muted">{k.scopes?.join(", ") || "—"}</td>
+                            <td><span className={`pill ${k.status === "active" ? "green" : "red"}`} style={{ fontSize: 10, padding: "2px 6px" }}>{k.status}</span></td>
+                            <td className="small">{k.lastUsedAt ? new Date(k.lastUsedAt).toLocaleDateString() : "Never"}</td>
+                            <td style={{ whiteSpace: "nowrap" }}>
+                              {revealedKeyId === k.id && revealedKey ? (
+                                <>
+                                  <button onClick={() => setRevealedKey(null)} className="icon-btn" title="Hide"><EyeOff size={14} /></button>
+                                  <button onClick={() => {
+                                    navigator.clipboard.writeText(revealedKey || "").then(() => showToast("Key copied"));
+                                  }} className="icon-btn" title="Copy"><Copy size={14} /></button>
+                                </>
+                              ) : (
+                                <button onClick={() => { setRevealedKeyId(k.id); setRevealedKey("REVEALING"); }} className="icon-btn" title="Reveal key (shown once at creation)">👁</button>
+                              )}
+                              <button onClick={() => regenerateKey(k.id)} className="icon-btn" title="Regenerate">↻</button>
+                              <button onClick={() => revokeKey(k.id)} className="icon-btn" style={{ color: "var(--red)" }} title="Revoke">🗑</button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )
+              )}
+              {apiKeys.length > 0 && (
+                <p className="tiny muted" style={{ marginTop: 8 }}>Keys shown above were created previously — their full values are not stored and cannot be revealed again. Regenerate if lost.</p>
+              )}
+            </div>
           </div>
         </>}
       </main>

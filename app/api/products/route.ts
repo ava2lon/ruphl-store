@@ -6,6 +6,7 @@ import { uid } from "@/lib/pricing";
 import { cleanProduct, uniqueSlug } from "@/lib/products";
 import { audit } from "@/lib/audit";
 import { recordEvent } from "@/lib/discovery";
+import { emitProductEvent } from "@/lib/webhooks";
 
 export async function GET(req: Request) {
   const sp = new URL(req.url).searchParams;
@@ -21,6 +22,7 @@ export async function GET(req: Request) {
   if (sp.get("q")) { const u = await getSessionUser().catch(() => null); await recordEvent({ type: "search", userId: u?.id || "", q: sp.get("q") || "" }).catch(() => {}); }
   return ok({ products, total });
 }
+
 export async function POST(req: Request) {
   await ensureSeed();
   const user = await getSessionUser(); if (!user) return err("Sign in required.", 401);
@@ -28,11 +30,17 @@ export async function POST(req: Request) {
   if (user.role === "ADMIN") {
     const p = cleanProduct(b); if (!p) return err("Name and a valid price are required.");
     const rec = { ...p, id: uid("p"), slug: await uniqueSlug(p.name, await dbAll("products")), sellerId: String(b.sellerId || ""), createdAt: new Date().toISOString() };
-    await dbPut("products", rec.id, rec); await audit(user.id, user.role, "product.created", "product", rec.id, { sellerId: rec.sellerId }); return ok({ product: rec }, 201);
+    await dbPut("products", rec.id, rec);
+    await audit(user.id, user.role, "product.created", "product", rec.id, { sellerId: rec.sellerId });
+    await emitProductEvent("product.created", rec);
+    return ok({ product: rec }, 201);
   }
   if (user.role !== "SELLER") return err("Only sellers can create products.", 403);
   const seller = await getSellerForUser(user.id); if (!seller || seller.status !== "APPROVED") return err("Your seller store must be approved before you can list products.", 403);
   const p = cleanProduct(b); if (!p) return err("Name and a valid price are required.");
   const rec = { ...p, id: uid("p"), slug: await uniqueSlug(p.name, await dbAll("products")), sellerId: seller.id, status: "PENDING_REVIEW", createdAt: new Date().toISOString() };
-  await dbPut("products", rec.id, rec); await audit(user.id, user.role, "product.created", "product", rec.id, { sellerId: rec.sellerId }); return ok({ product: rec }, 201);
+  await dbPut("products", rec.id, rec);
+  await audit(user.id, user.role, "product.created", "product", rec.id, { sellerId: rec.sellerId });
+  await emitProductEvent("product.created", rec);
+  return ok({ product: rec }, 201);
 }

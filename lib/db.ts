@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Pool } from "pg";
 
 export type Rec = Record<string, any>;
-export const COLLECTIONS = ["users", "sellers", "products", "orders", "reviews", "categories", "settings", "carts", "payments", "webhook_events", "inventory_movements", "audit_logs", "tokens", "coupons", "refunds", "payouts", "notifications", "commission_records", "loyalty_txns", "support_tickets", "events", "collections"] as const;
+export const COLLECTIONS = ["users", "sellers", "products", "orders", "reviews", "categories", "settings", "carts", "payments", "webhook_events", "inventory_movements", "audit_logs", "tokens", "coupons", "refunds", "payouts", "notifications", "commission_records", "loyalty_txns", "support_tickets", "events", "collections", "api_keys", "webhook_endpoints", "webhook_deliveries", "rate_limit_buckets", "idempotency_keys"] as const;
 export type Collection = (typeof COLLECTIONS)[number];
 function assertCol(c: string): Collection { if (!(COLLECTIONS as readonly string[]).includes(c)) throw new Error("Unknown collection " + c); return c as Collection; }
 
@@ -65,3 +65,19 @@ export async function dbDelete(col: Collection, id: string): Promise<void> {
   delete loadFile()[col][id]; await saveFile();
 }
 export const usingPostgres = () => Boolean(databaseUrl);
+
+// ---- API Key specific queries ----
+export async function dbFindApiKeyByHash(keyHash: string): Promise<Rec | null> {
+  const all = await dbAll("api_keys");
+  return all.find((k: any) => k.keyHash === keyHash) ?? null;
+}
+
+export async function dbGetApiKeysForSeller(sellerId: string): Promise<Rec[]> {
+  const all = await dbAll("api_keys");
+  return all.filter((k: any) => k.sellerId === sellerId).sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)));
+}
+
+export async function dbGetWebhookEndpointsForSeller(sellerId: string): Promise<Rec[]> {
+  const all = await dbAll("webhook_endpoints");
+  return all.filter((w: any) => w.sellerId === sellerId).sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)));
+}

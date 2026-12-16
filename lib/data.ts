@@ -5,6 +5,7 @@ import { shippingFor, formatNGN } from "./pricing";
 import { recordMovement } from "./inventory";
 import { recordCommissionsForOrder } from "./finance";
 import { notifyOrderEvent } from "./notify";
+import { emitOrderEvent } from "./webhooks";
 
 let seeded = false;
 export async function ensureSeed() {
@@ -49,31 +50,32 @@ export async function getProducts(opts: { category?: string; q?: string; brand?:
   else if (sort === "newest") list.sort((a: any, b: any) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
   else list.sort((a: any, b: any) => Number(b.featured || false) - Number(a.featured || false));
   const total = list.length;
-  const page = list.slice(opts.offset || 0, opts.limit ? (opts.offset || 0) + opts.limit : undefined);
-  const enriched = await Promise.all(page.map(enrichProduct));
-  return { products: enriched, total };
+  const offset = opts.offset || 0;
+  const limit = opts.limit || total;
+  return { products: list.slice(offset, offset + limit), total };
 }
-export async function getProductBySlug(slug: string) { await ensureSeed(); const p = (await dbAll("products")).find((x: any) => x.slug === slug); return p ? enrichProduct(p) : null; }
-export async function getProductById(id: string) { await ensureSeed(); const p = await dbGet("products", id); return p ? enrichProduct(p) : null; }
-export async function brands() { const { products } = await getProducts({ limit: 500 }); return [...new Set(products.map((p: any) => p.brand))].sort(); }
-// ---- Cart (server-side, keyed by user id or guest cookie) ----
+
+export async function getProductBySlug(slug: string) { await ensureSeed(); const all = await dbAll("products"); return all.find((p: any) => p.slug === slug); }
+
+// ---- Cart (guest + user) ----
 export async function getCart(ownerKey: string) {
   await ensureSeed();
-  const cart = (await dbGet("carts", ownerKey)) || { id: ownerKey, ownerKey, items: [] };
-  const items = [];
-  for (const it of cart.items || []) {
-    const p = await dbGet("products", it.productId); if (!p) continue;
-    const v = (p.variants || []).find((x: any) => x.id === it.variantId) || p.variants?.[0]; if (!v) continue;
-    const price = variantPrice(p, v); items.push({ productId: p.id, slug: p.slug, name: p.name, image: p.images?.[0] || "", variantId: v.id, variantLabel: v.label, colorName: v.colorName, hex: v.hex, price, qty: it.qty, stock: v.stock, sellerId: p.sellerId });
-  }
-  const subtotal = items.reduce((s: number, i: any) => s + i.price * i.qty, 0);
-  return { ownerKey, items, subtotal, count: items.reduce((s: number, i: any) => s + i.qty, 0) };
+  const cart = await dbGet("carts", ownerKey);
+  if (!cart) return { items: [], subtotal: 0, count: 0 };
+  const items = await Promise.all((cart.items || []).map(async (i: any) => {
+    const p = await dbGet("products", i.productId); if (!p) return null;
+    const v = (p.variants || []).find((vv: any) => vv.id === i.variantId);
+    return { productId: p.id, variantId: i.variantId, name: p.name, brand: p.brand, image: p.images?.[0], price: variantPrice(p, v), qty: i.qty, sellerId: p.sellerId, category: p.category, slug: p.slug };
+  }));
+  const valid = items.filter(Boolean);
+  return { ownerKey, items: valid, subtotal: valid.reduce((s: number, i: any) => s + i.price * i.qty, 0), count: valid.reduce((s: number, i: any) => s + i.qty, 0) };
 }
 export async function saveCart(ownerKey: string, items: { productId: string; variantId: string; qty: number }[]) {
   await dbPut("carts", ownerKey, { id: ownerKey, ownerKey, items, updatedAt: new Date().toISOString() });
   return getCart(ownerKey);
 }
 export async function clearCart(ownerKey: string) { await saveCart(ownerKey, []); }
+
 // ---- Orders, payments ledger, coupons, seller sub-orders ----
 export async function recordPayment(provider: string, reference: string, order: any, status: string) {
   const id = `${provider}_${String(reference || order.payment?.reference || order.id).replace(/[^A-Za-z0-9_-]/g, "")}`;
@@ -98,7 +100,6 @@ export async function couponDiscount(code: string, subtotal: number, opts: { ite
   if (c.expiresAt && Date.now() > new Date(c.expiresAt).getTime()) return { discount: 0, error: "This coupon has expired." };
   if (c.usageLimit && (c.usedCount || 0) >= Number(c.usageLimit)) return { discount: 0, error: "This coupon is no longer available." };
   if (c.minOrder && subtotal < Number(c.minOrder)) return { discount: 0, error: `This coupon requires a minimum order of NGN ${Number(c.minOrder).toLocaleString("en-NG")}.` };
-  // Scoped promotions: discount applies only to eligible lines.
   let eligible = subtotal;
   const items = opts.items || [];
   if (items.length && (c.scopeCategory || c.scopeSellerId || (Array.isArray(c.scopeProductIds) && c.scopeProductIds.length))) {
@@ -128,8 +129,6 @@ export async function redeemCoupon(coupon: any) {
 }
 export async function markOrderPaid(order: any, provider: string, reference: string) {
   if (order.status === "PAID" || order.status === "PROCESSING" || order.status === "SHIPPED" || order.status === "DELIVERED") return order;
-  // Decrement stock once payment is verified by the provider (never below zero)
-  // and record every movement in the inventory ledger.
   for (const it of order.items) {
     const p = await dbGet("products", it.productId); if (!p) continue;
     const before = (p.variants || []).find((v: any) => v.id === it.variantId)?.stock || 0;
@@ -144,6 +143,27 @@ export async function markOrderPaid(order: any, provider: string, reference: str
   await recordCommissionsForOrder(updated);
   try { await earnForPaidOrder(updated, await getSettings()); } catch { /* points never block payment confirmation */ }
   await notifyOrderEvent(updated, "payment_success", `Payment confirmed — order ${updated.id.slice(0, 12)}…`, `Your payment for order ${updated.id} was verified. Your seller(s) will prepare your items for dispatch.`, { emailBuyer: true });
+
+  for (const sub of updated.suborders || []) {
+    if (sub.sellerId && sub.status === "PROCESSING") {
+      await emitOrderEvent("order.paid", updated, sub.sellerId);
+    }
+  }
+
   return updated;
 }
 export { shippingFor, formatNGN };
+
+// Export uniqueSlug from products
+export { uniqueSlug } from "./products";
+
+// ---- Brand utilities ----
+export async function getBrands() {
+  await ensureSeed();
+  const products = await dbAll("products");
+  const brands = new Set<string>();
+  for (const p of products) {
+    if (p.brand) brands.add(p.brand);
+  }
+  return Array.from(brands).sort();
+}
