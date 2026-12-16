@@ -414,3 +414,43 @@ h1,h2,h3{font-weight:600}
 .hero-shot::before{left:0;background:linear-gradient(to right,#000,transparent)}
 .hero-shot::after{right:0;background:linear-gradient(to left,#000,transparent)}
 .hero-shot .hero-img{mask-image:linear-gradient(to bottom,#000 78%,transparent)}
+
+/* Legal pages — Apple-style policy pages */
+.legal-page{padding-top:24px}
+.legal-hero{background:var(--grey);border-bottom:1px solid var(--line-soft);padding:56px 0 48px}
+.legal-hero .wrap{max-width:860px}
+.legal-hero .crumbs{font-size:13px;color:var(--muted);margin-bottom:16px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.legal-hero .crumbs a:hover{color:var(--ink);text-decoration:underline}
+.legal-hero h1{font-size:clamp(32px,4.5vw,48px);font-weight:700;letter-spacing:-.02em;margin:0 0 8px;line-height:1.1}
+.legal-meta{font-size:14px;color:var(--muted);margin:0}
+.legal-content{max-width:860px;margin:0 auto;padding:56px 22px 80px}
+.legal-content section{margin-bottom:48px;padding-bottom:40px;border-bottom:1px solid var(--line-soft)}
+.legal-content section:last-child{border-bottom:none;margin-bottom:0;padding-bottom:0}
+.legal-content h2{font-size:22px;font-weight:600;margin:0 0 14px;letter-spacing:-.01em}
+.legal-content h3{font-size:16px;font-weight:600;margin:24px 0 10px;color:var(--ink)}
+.legal-content p{font-size:15px;line-height:1.7;color:var(--ink);margin:0 0 14px}
+.legal-content p:last-child{margin-bottom:0}
+.legal-content ul, .legal-content ol{margin:0 0 14px 18px;padding:0;line-height:1.7}
+.legal-content li{margin:8px 0;font-size:15px;color:var(--ink)}
+.legal-content li::marker{color:var(--muted)}
+.legal-content a{color:var(--blue);text-decoration:none}
+.legal-content a:hover{text-decoration:underline}
+.legal-content code{background:var(--grey2);padding:2px 6px;border-radius:4px;font-size:13px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.legal-content dl{margin:0 0 14px}
+.legal-content dt{font-weight:600;margin-top:14px}
+.legal-content dd{margin:6px 0 0 18px;color:var(--muted);font-size:14px}
+.legal-content address{font-style:normal;color:var(--muted);font-size:14px;line-height:1.7}
+.legal-content address p{margin:4px 0}
+.shipping-table{width:100%;border-collapse:collapse;margin:16px 0;font-size:14px}
+.shipping-table th,.shipping-table td{border:1px solid var(--line);padding:10px 12px;text-align:left}
+.shipping-table th{background:var(--grey);font-weight:600;color:var(--ink)}
+.shipping-table tr:nth-child(even) td{background:var(--grey)}
+.table-note{font-size:13px;color:var(--muted);margin-top:8px}
+@media(max-width:640px){
+  .legal-hero{padding:40px 0 36px}
+  .legal-hero h1{font-size:28px}
+  .legal-content{padding:40px 16px 60px}
+  .legal-content h2{font-size:20px}
+  .shipping-table{font-size:13px}
+  .shipping-table th,.shipping-table td{padding:8px 8px}
+}
