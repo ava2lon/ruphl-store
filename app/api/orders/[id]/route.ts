@@ -1,10 +1,23 @@
-import { dbGet, dbPut, dbAll } from "@/lib/db";
+import { dbGet, dbPut } from "@/lib/db";
 import { ensureSeed, getSellerForUser, subordersFor } from "@/lib/data";
 import { getSessionUser } from "@/lib/auth";
 import { err, ok, body } from "@/lib/api";
 import { recordMovement } from "@/lib/inventory";
 import { audit } from "@/lib/audit";
-async function load(id: string) { const o = await dbGet("orders", id); return o; }
+import { uid } from "@/lib/pricing";
+import { notifyOrderEvent, notifyRefundParties } from "@/lib/notify";
+
+const FLOW = ["PENDING_PAYMENT", "PROCESSING", "READY_FOR_DISPATCH", "SHIPPED", "OUT_FOR_DELIVERY", "DELIVERED"];
+const PAID_STATES = ["PROCESSING", "READY_FOR_DISPATCH", "SHIPPED", "OUT_FOR_DELIVERY", "DELIVERED"];
+function canTransition(from: string, to: string) {
+  if (from === to) return true;
+  if (to === "CANCELLED") return ["PENDING_PAYMENT", "PROCESSING", "READY_FOR_DISPATCH"].includes(from);
+  const fi = FLOW.indexOf(from), ti = FLOW.indexOf(to);
+  return fi >= 0 && ti === fi + 1;
+}
+
+async function load(id: string) { return dbGet("orders", id); }
+
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   await ensureSeed(); const { id } = await params;
   const user = await getSessionUser(); const o = await load(id); if (!o) return err("Order not found.", 404);
@@ -13,62 +26,106 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   if (user?.role === "SELLER") { const s = await getSellerForUser(user.id); if (s && o.items.some((i: any) => i.sellerId === s.id)) return ok({ order: o }); }
   return err("You do not have access to this order.", 403);
 }
+
+async function restockItems(items: any[], orderId: string, actorId: string) {
+  for (const it of items) {
+    const p = await dbGet("products", it.productId); if (!p) continue;
+    const before = (p.variants || []).find((v: any) => v.id === it.variantId)?.stock || 0;
+    const after = before + it.qty;
+    p.variants = p.variants.map((v: any) => v.id === it.variantId ? { ...v, stock: after } : v);
+    await dbPut("products", p.id, p);
+    await recordMovement({ productId: p.id, variantId: it.variantId, sellerId: it.sellerId || p.sellerId, delta: it.qty, stockBefore: before, stockAfter: after, reason: "ORDER_CANCELLED", refId: orderId, actorId });
+  }
+}
+
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   await ensureSeed(); const { id } = await params;
   const user = await getSessionUser(); if (!user) return err("Sign in required.", 401);
   const o = await load(id); if (!o) return err("Order not found.", 404);
-  const b = await body(req); const status = String(b.status || "");
-  const allowed = ["PROCESSING", "SHIPPED", "DELIVERED", "CANCELLED"];
-  if (!allowed.includes(status)) return err("Invalid status.");
+  const b = await body(req);
   const isOwner = o.userId === user.id;
+  const isAdmin = user.role === "ADMIN";
   let actorSeller: any = null;
   if (user.role === "SELLER") actorSeller = await getSellerForUser(user.id);
   const sellerOk = !!actorSeller && o.items.some((i: any) => i.sellerId === actorSeller.id);
-  const canManage = user.role === "ADMIN" || sellerOk;
+  const nowIso = new Date().toISOString();
+  const timeline = (note: string, status: string) => [...(o.timeline || []), { status, at: nowIso, actorId: user.id, actorRole: user.role, note }];
+
+  // ---- Customer refund request (paid orders only; admin approves) ----
+  if (b.action === "request-refund") {
+    if (!isOwner && !isAdmin) return err("Only the buyer or an admin can request a refund.", 403);
+    if (!PAID_STATES.includes(o.status) && o.status !== "PARTIALLY_REFUNDED") return err("Refunds can only be requested for paid orders.", 409);
+    const { dbAll } = await import("@/lib/db");
+    const existing = (await dbAll("refunds")).find((r: any) => r.orderId === o.id && r.status === "requested");
+    if (existing) return err("A refund request is already awaiting review for this order.", 409);
+    const remaining = Math.max(0, (o.total || 0) - (o.refundedTotal || 0));
+    const amount = b.amount !== undefined && b.amount !== null && String(b.amount) !== "" ? Math.round(Number(b.amount)) : remaining;
+    if (!(amount > 0) || amount > remaining) return err(`Refund amount must be between NGN 1 and NGN ${remaining.toLocaleString("en-NG")}.`);
+    const refund = { id: uid("ref"), orderId: o.id, amount, currency: o.currency || "NGN", reason: String(b.reason || "Customer refund request").slice(0, 500), status: "requested", requestedBy: user.id, requestedByRole: user.role, provider: o.payment?.provider || "", reference: o.payment?.reference || "", previousStatus: o.status, restock: Boolean(b.restock), items: Array.isArray(b.items) ? b.items : [], createdAt: nowIso, updatedAt: nowIso };
+    const { dbPut: put } = await import("@/lib/db");
+    await put("refunds", refund.id, refund);
+    const next = { ...o, status: "REFUND_REQUESTED", refundId: refund.id, timeline: timeline(`Refund of NGN ${amount.toLocaleString("en-NG")} requested: ${refund.reason}`, "REFUND_REQUESTED") };
+    await dbPut("orders", id, next);
+    await audit(user.id, user.role, "refund.requested", "refund", refund.id, { orderId: o.id, amount });
+    await notifyRefundParties(next, `Refund requested for order ${o.id.slice(0, 12)}…`, `A refund of NGN ${amount.toLocaleString("en-NG")} was requested for order ${o.id}. ${isAdmin ? "An admin will review it." : "Our team will review and confirm with the payment provider."}`);
+    return ok({ refund, order: next });
+  }
+
+  // ---- Buyer confirms receipt of delivery ----
+  if (b.action === "confirm-delivery") {
+    if (!isOwner && !isAdmin) return err("Only the buyer can confirm delivery.", 403);
+    if (!["SHIPPED", "OUT_FOR_DELIVERY"].includes(o.status)) return err("This order has not been dispatched yet.", 409);
+    const suborders = (o.suborders || subordersFor(o.items, 0)).map((g: any) => g.status === "CANCELLED" ? g : { ...g, status: "DELIVERED" });
+    const next = { ...o, status: "DELIVERED", suborders, timeline: timeline("Delivery confirmed by buyer", "DELIVERED") };
+    await dbPut("orders", id, next);
+    await audit(user.id, user.role, "order.delivered_confirmed", "order", id, {});
+    await notifyOrderEvent(next, "delivered", `Order ${o.id.slice(0, 12)}… delivered`, `Delivery of order ${o.id} has been confirmed. Thank you for shopping with RUPHL.`, { emailBuyer: true, notifySellers: true });
+    return ok({ order: next });
+  }
+
+  // ---- Validated fulfilment transitions ----
+  const status = String(b.status || "");
+  const allowed = ["PROCESSING", "READY_FOR_DISPATCH", "SHIPPED", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"];
+  if (!allowed.includes(status)) return err("Invalid status.");
+  const canManage = isAdmin || sellerOk;
   if (status === "CANCELLED" && isOwner && !canManage) {
-    if (!["PENDING_PAYMENT"].includes(o.status)) return err("This order can no longer be cancelled.", 409);
+    if (o.status !== "PENDING_PAYMENT") return err("This order can no longer be cancelled.", 409);
   } else if (!canManage) return err("Only the seller(s) or an admin can update fulfilment.", 403);
   if (status === "PROCESSING" && o.status === "PENDING_PAYMENT") return err("Payment must be verified before processing.", 409);
 
-  // Items this actor may affect: a seller only touches their own lines.
-  const affected = actorSeller && sellerOk && user.role !== "ADMIN" ? o.items.filter((i: any) => i.sellerId === actorSeller.id) : o.items;
-  // Restock if a paid order (or the actor's part of it) is cancelled.
-  if (status === "CANCELLED" && ["PROCESSING", "SHIPPED", "PAID"].includes(o.status)) {
-    for (const it of affected) {
-      const p = await dbGet("products", it.productId); if (!p) continue;
-      const before = (p.variants || []).find((v: any) => v.id === it.variantId)?.stock || 0;
-      const after = before + it.qty;
-      p.variants = p.variants.map((v: any) => v.id === it.variantId ? { ...v, stock: after } : v);
-      await dbPut("products", p.id, p);
-      await recordMovement({ productId: p.id, variantId: it.variantId, sellerId: it.sellerId || p.sellerId, delta: it.qty, stockBefore: before, stockAfter: after, reason: "ORDER_CANCELLED", refId: o.id, actorId: user.id });
-    }
-  }
-
-  // Seller sub-orders: a seller advances only their own fulfilment record.
   const currentSuborders = o.suborders || subordersFor(o.items, 0);
   let suborders = currentSuborders;
   let orderStatus = status;
-  if (actorSeller && sellerOk && user.role !== "ADMIN") {
+  if (sellerOk && !isAdmin) {
+    const mine = currentSuborders.find((g: any) => g.sellerId === actorSeller.id);
+    const from = mine?.status || o.status;
+    if (!canTransition(from, status)) return err(`Cannot move your items from ${from.replaceAll("_", " ")} to ${status.replaceAll("_", " ")}.`, 409);
+    if (status === "CANCELLED" && PAID_STATES.includes(o.status)) await restockItems(o.items.filter((i: any) => i.sellerId === actorSeller.id), o.id, user.id);
     suborders = currentSuborders.map((g: any) => g.sellerId === actorSeller.id ? { ...g, status, trackingCode: b.tracking ? String(b.tracking) : g.trackingCode, carrier: b.carrier ? String(b.carrier) : g.carrier } : g);
     const statuses = suborders.map((g: any) => g.status);
     if (statuses.every((x: string) => x === status)) orderStatus = status;
     else if (statuses.every((x: string) => x === "CANCELLED")) orderStatus = "CANCELLED";
-    else orderStatus = o.status; // mixed progress: order-level status unchanged
+    else if (statuses.every((x: string) => x === "DELIVERED")) orderStatus = "DELIVERED";
+    else orderStatus = o.status;
   } else {
-    suborders = currentSuborders.map((g: any) => ({ ...g, status, trackingCode: b.tracking ? String(b.tracking) : g.trackingCode, carrier: b.carrier ? String(b.carrier) : g.carrier }));
+    if (!canTransition(o.status, status)) return err(`Cannot move this order from ${o.status.replaceAll("_", " ")} to ${status.replaceAll("_", " ")}.`, 409);
+    if (status === "CANCELLED" && PAID_STATES.includes(o.status)) await restockItems(o.items, o.id, user.id);
+    suborders = currentSuborders.map((g: any) => g.status === "CANCELLED" && status !== "CANCELLED" ? g : { ...g, status, trackingCode: b.tracking ? String(b.tracking) : g.trackingCode, carrier: b.carrier ? String(b.carrier) : g.carrier });
   }
 
-  // Shipment record for the acting seller (or the platform for admins).
-  const shipSellerId = actorSeller && sellerOk && user.role !== "ADMIN" ? actorSeller.id : "";
+  const shipSellerId = sellerOk && !isAdmin ? actorSeller.id : "";
   const shipments = [...(o.shipments || [])];
-  if (b.tracking) {
+  if (b.tracking || ["SHIPPED", "OUT_FOR_DELIVERY", "DELIVERED"].includes(status)) {
     const idx = shipments.findIndex((s: any) => (s.sellerId || "") === shipSellerId);
-    const rec = { sellerId: shipSellerId, carrier: String(b.carrier || "Courier"), trackingCode: String(b.tracking), status, updatedAt: new Date().toISOString() };
+    const rec = { sellerId: shipSellerId, carrier: String(b.carrier || "Courier"), trackingCode: b.tracking ? String(b.tracking) : (shipments[idx]?.trackingCode || ""), status, updatedAt: nowIso };
     if (idx >= 0) shipments[idx] = rec; else shipments.push(rec);
   }
 
-  const next = { ...o, status: orderStatus, suborders, shipments, tracking: b.tracking ? String(b.tracking) : o.tracking, timeline: [...(o.timeline || []), { status: orderStatus, at: new Date().toISOString(), note: String(b.note || `Marked ${status.toLowerCase()} by ${user.role.toLowerCase()}${actorSeller && sellerOk && user.role !== "ADMIN" ? " (own items)" : ""}`) }] };
+  const next = { ...o, status: orderStatus, suborders, shipments, tracking: b.tracking ? String(b.tracking) : o.tracking, timeline: timeline(String(b.note || `Marked ${status.toLowerCase().replaceAll("_", " ")} by ${user.role.toLowerCase()}${sellerOk && !isAdmin ? " (own items)" : ""}`), orderStatus) };
   await dbPut("orders", id, next);
   await audit(user.id, user.role, "order.status_changed", "order", id, { from: o.status, to: orderStatus, suborderStatus: status, sellerId: shipSellerId || undefined });
+  if (status === "READY_FOR_DISPATCH" || status === "PROCESSING") await notifyOrderEvent(next, "order_processing", `Order ${o.id.slice(0, 12)}… is being prepared`, `Your order ${o.id} is being prepared${b.tracking ? ` — tracking: ${b.tracking}` : ""}.`, { emailBuyer: true });
+  if (status === "SHIPPED") await notifyOrderEvent(next, "shipment_dispatched", `Order ${o.id.slice(0, 12)}… dispatched`, `Your order ${o.id} has been dispatched${next.tracking && next.tracking !== o.tracking ? ` (tracking: ${next.tracking})` : ""}. Expected delivery: ${o.shippingBreakdown?.estimateLabel || "within your delivery window"}.`, { emailBuyer: true });
+  if (status === "DELIVERED" && orderStatus === "DELIVERED") await notifyOrderEvent(next, "delivered", `Order ${o.id.slice(0, 12)}… delivered`, `Order ${o.id} has been marked delivered.`, { emailBuyer: true, notifySellers: true });
   return ok({ order: next });
 }

@@ -3,6 +3,8 @@ import { ensureSeed, getSellerForUser, getSettings } from "@/lib/data";
 import { getSessionUser } from "@/lib/auth";
 import { err, ok, body } from "@/lib/api";
 import { listMovements } from "@/lib/inventory";
+import { sellerBalances, maskBankProfile } from "@/lib/finance";
+import { dbAll as dbAllPayouts } from "@/lib/db";
 import { audit } from "@/lib/audit";
 export async function GET() {
   await ensureSeed(); const user = await getSessionUser();
@@ -31,7 +33,9 @@ export async function GET() {
   const byStatus: Record<string, number> = {};
   for (const o of orders) byStatus[o.status] = (byStatus[o.status] || 0) + 1;
   const movements = await listMovements({ sellerId: seller.id, limit: 20 });
-  return ok({ seller, commissionPercent: comm, stats: { products: products.length, activeProducts: products.filter((p: any) => p.status === "ACTIVE").length, orders: orders.length, grossSales: gross, commission: Math.round(gross * comm / 100), payout: gross - Math.round(gross * comm / 100), lowStock: lowStock.length, byStatus }, products, orders: orders.sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 20), productSales: Object.values(byProduct).sort((a: any, b: any) => b.revenue - a.revenue), lowStock, monthlyRevenue, movements });
+  const balances = await sellerBalances(seller.id);
+  const payouts = (await dbAllPayouts("payouts")).filter((x: any) => x.sellerId === seller.id).sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 20);
+  return ok({ seller: { ...seller, payoutBank: maskBankProfile(seller) }, balances, payouts, commissionPercent: comm, stats: { products: products.length, activeProducts: products.filter((p: any) => p.status === "ACTIVE").length, orders: orders.length, grossSales: gross, commission: Math.round(gross * comm / 100), payout: gross - Math.round(gross * comm / 100), lowStock: lowStock.length, byStatus }, products, orders: orders.sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 20), productSales: Object.values(byProduct).sort((a: any, b: any) => b.revenue - a.revenue), lowStock, monthlyRevenue, movements });
 }
 
 export async function PATCH(req: Request) {

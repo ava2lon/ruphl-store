@@ -1,9 +1,12 @@
 import { dbAll, dbGet, dbPut } from "@/lib/db";
-import { ensureSeed, getCart, clearCart, getSettings, couponDiscount, redeemCoupon, subordersFor } from "@/lib/data";
+import { ensureSeed, getCart, clearCart, getSettings, couponDiscount, redeemCoupon } from "@/lib/data";
 import { audit } from "@/lib/audit";
 import { getSessionUser, getGuestId } from "@/lib/auth";
 import { err, ok, body } from "@/lib/api";
-import { uid, shippingFor } from "@/lib/pricing";
+import { uid } from "@/lib/pricing";
+import { buildSuborders } from "@/lib/finance";
+import { shippingFeeFor, estimatedDelivery } from "@/lib/shipping";
+import { notifyOrderEvent } from "@/lib/notify";
 
 export async function GET(req: Request) {
   await ensureSeed();
@@ -24,6 +27,13 @@ export async function POST(req: Request) {
   const b = await body(req);
   const user = await getSessionUser();
   const key = user ? "user:" + user.id : "guest:" + await getGuestId();
+  // Idempotency: a retried checkout with the same key returns the original order.
+  const idemKey = String(b.idempotencyKey || "").slice(0, 80);
+  if (idemKey) {
+    const ownerGuess = user?.id || ("guest:" + String(b.email || "").trim().toLowerCase());
+    const existing = (await dbAll("orders")).find((o: any) => o.idempotencyKey === idemKey && o.userId === ownerGuess);
+    if (existing) return ok({ order: existing, duplicate: true });
+  }
   const cart = await getCart(key);
   if (!cart.items.length) return err("Your bag is empty.");
   const addr = b.address || {};
@@ -36,7 +46,7 @@ export async function POST(req: Request) {
     const p = await dbGet("products", it.productId); if (!p || p.status !== "ACTIVE") return err(`"${it.name}" is no longer available.`, 409);
     const v = (p.variants || []).find((x: any) => x.id === it.variantId); if (!v) return err(`Option for "${it.name}" is unavailable.`, 409);
     if (it.qty > v.stock) return err(`Only ${v.stock} available for "${it.name}".`, 409);
-    items.push({ productId: p.id, slug: p.slug, name: p.name, image: p.images?.[0] || "", variantId: v.id, variantLabel: v.label, price: p.price + (v.modifier || 0), qty: it.qty, sellerId: p.sellerId || "" });
+    items.push({ productId: p.id, slug: p.slug, name: p.name, image: p.images?.[0] || "", variantId: v.id, variantLabel: v.label, price: p.price + (v.modifier || 0), qty: it.qty, sellerId: p.sellerId || "", category: p.category || "" });
   }
   const subtotal = items.reduce((s: number, i: any) => s + i.price * i.qty, 0);
   const couponCode = String(b.couponCode || "").trim().toUpperCase();
@@ -44,15 +54,16 @@ export async function POST(req: Request) {
   if (cd.error) return err(cd.error);
   const discount = cd.discount || 0;
   const settings = await getSettings();
-  const commissionPercent = Number(settings.commissionPercent ?? 10);
   const method = ["standard", "express", "pickup"].includes(b.shippingMethod) ? b.shippingMethod : "standard";
-  const shipping = shippingFor(subtotal, method);
+  const { fee: shipping, freeShipping } = shippingFeeFor(subtotal - discount, method, addr.state ? String(addr.state) : undefined, settings);
+  const estimate = estimatedDelivery(method);
   const provider = b.provider === "flutterwave" ? "flutterwave" : "paystack";
   const id = uid("ord");
   const order: any = {
     id, userId: user?.id || ("guest:" + email), userName: user?.name || addr.fullName, email,
     items, subtotal, discount, couponCode: discount ? couponCode : undefined, shipping, total: subtotal - discount + shipping, currency: "NGN", status: "PENDING_PAYMENT",
-    suborders: subordersFor(items, commissionPercent), shipments: [],
+    suborders: buildSuborders(items, settings), shipments: [], idempotencyKey: idemKey || undefined, refundedTotal: 0,
+    shippingBreakdown: { method, fee: shipping, freeShipping, estimatedFrom: estimate.from, estimatedTo: estimate.to, estimateLabel: estimate.label },
     shippingMethod: method, address: { fullName: addr.fullName, phone: addr.phone || "", line1: addr.line1, line2: addr.line2 || "", city: addr.city, state: addr.state || "", country: addr.country || "Nigeria" },
     payment: { provider, reference: "RPH-" + id.slice(-10).toUpperCase() + "-" + Date.now().toString(36).toUpperCase(), status: "pending" },
     tracking: "Not shipped yet", timeline: [{ status: "PENDING_PAYMENT", at: new Date().toISOString(), note: "Order created — awaiting payment" }], createdAt: new Date().toISOString(),
@@ -60,6 +71,7 @@ export async function POST(req: Request) {
   await dbPut("orders", id, order);
   await redeemCoupon(cd.coupon);
   await audit(user?.id || null, user?.role, "order.created", "order", id, { total: order.total, discount, sellers: order.suborders.map((g: any) => g.sellerId) });
+  await notifyOrderEvent(order, "order_confirmation", `Order ${id.slice(0, 12)}… created — awaiting payment`, `Order ${id} totals NGN ${order.total.toLocaleString("en-NG")}${discount ? ` (including your NGN ${discount.toLocaleString("en-NG")} coupon discount)` : ""}. Complete payment to confirm; sellers are notified as soon as payment is verified.`, { emailBuyer: true, notifySellers: true });
   await clearCart(key);
   return ok({ order }, 201);
 }

@@ -2,6 +2,8 @@ import { dbAll, dbGet, dbPut, type Rec } from "./db";
 import { seedCategories, seedProducts, seedReviews, seedSellers, seedSettings, seedUsers } from "./seed";
 import { shippingFor, formatNGN } from "./pricing";
 import { recordMovement } from "./inventory";
+import { recordCommissionsForOrder } from "./finance";
+import { notifyOrderEvent } from "./notify";
 
 let seeded = false;
 export async function ensureSeed() {
@@ -114,6 +116,9 @@ export async function markOrderPaid(order: any, provider: string, reference: str
   }
   await recordPayment(provider, reference, order, "paid");
   const updated = { ...order, status: "PROCESSING", suborders: (order.suborders || subordersFor(order.items, 0)).map((g: any) => g.status === "PENDING_PAYMENT" ? { ...g, status: "PROCESSING" } : g), payment: { ...(order.payment || {}), provider, reference, status: "paid", paidAt: new Date().toISOString() }, timeline: [...(order.timeline || []), { status: "PROCESSING", at: new Date().toISOString(), note: `Payment verified via ${provider}` }] };
-  await dbPut("orders", updated.id, updated); return updated;
+  await dbPut("orders", updated.id, updated);
+  await recordCommissionsForOrder(updated);
+  await notifyOrderEvent(updated, "payment_success", `Payment confirmed — order ${updated.id.slice(0, 12)}…`, `Your payment for order ${updated.id} was verified. Your seller(s) will prepare your items for dispatch.`, { emailBuyer: true });
+  return updated;
 }
 export { shippingFor, formatNGN };
