@@ -9,3 +9,5 @@ build
 data/store.json
 data/store.json.tmp
 *.log
+.chrome-profile/
+.tmp/

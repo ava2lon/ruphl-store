@@ -15,6 +15,7 @@ export default function Footer() {
         <div><h5>About Ruphl</h5><Link href="/#story">Our Story</Link><a href="mailto:support@ruphl.store">Contact Support</a><Link href="/#help">Help Shopping</Link></div>
       </div>
       <div className="foot-bar"><span>More ways to shop: <Link href="/store">Find a product</Link> or <a href="mailto:support@ruphl.store">contact us</a>.</span><span>Copyright © 2026 Ruphl Ltd. All rights reserved.</span><span>Nigeria</span></div>
+      <div className="foot-legal"><nav aria-label="Legal"><a href="mailto:support@ruphl.store">Privacy Policy</a><Link href="/store">Terms of Use</Link><Link href="/store">Sales Policy</Link><Link href="/sitemap.xml">Site Map</Link></nav><span>Nigeria</span></div>
     </footer>
   );
 }

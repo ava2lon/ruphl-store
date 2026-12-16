@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { X, ArrowRight, ShoppingBag } from "lucide-react";
 import { useStore } from "./StoreContext";
-import { formatNGN, shippingFor } from "@/lib/pricing";
+import { formatNGN, shippingFor, FREE_SHIPPING_THRESHOLD } from "@/lib/pricing";
 export default function CartDrawer() {
   const { cartOpen, setCartOpen, cart, subtotal, updateQty, removeItem, cartCount } = useStore();
   if (!cartOpen) return null;
@@ -30,7 +30,11 @@ export default function CartDrawer() {
             ))}
           </div>
           <div className="drawer-foot">
-            <div className="row-between"><span className="muted">Subtotal</span><b>{formatNGN(subtotal)}</b></div>
+            {subtotal < FREE_SHIPPING_THRESHOLD
+              ? <p className="small" style={{ margin: 0 }}>You’re <b>{formatNGN(FREE_SHIPPING_THRESHOLD - subtotal)}</b> away from free standard delivery.</p>
+              : <p className="small" style={{ margin: 0, color: "var(--green)", fontWeight: 600 }}>You’ve unlocked free standard delivery.</p>}
+            <div className="ship-track" aria-hidden="true"><div className="ship-fill" style={{ width: `${Math.min(100, Math.round(subtotal / FREE_SHIPPING_THRESHOLD * 100))}%` }} /></div>
+            <div className="row-between" style={{ marginTop: 8 }}><span className="muted">Subtotal</span><b>{formatNGN(subtotal)}</b></div>
             <div className="row-between" style={{ marginTop: 6 }}><span className="muted">Delivery</span><span>{shipping === 0 ? "Free" : formatNGN(shipping)}</span></div>
             <p className="tiny muted" style={{ margin: "12px 0 16px", lineHeight: 1.5 }}>Taxes calculated at checkout. Secure payment by Paystack or Flutterwave.</p>
             <Link href="/checkout" className="btn" style={{ width: "100%" }} onClick={() => setCartOpen(false)}>Check Out <ArrowRight size={16} /></Link>

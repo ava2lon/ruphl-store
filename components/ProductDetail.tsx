@@ -30,7 +30,7 @@ export default function ProductDetail({ p, reviews, related, categoryName }: { p
     <div className="wrap-wide">
       <div className="detail-grid">
         <div>
-          <div className="gallery-main"><img src={p.images?.[imgIdx] || p.images?.[0]} alt={p.name} key={imgIdx} /></div>
+          <div className="gallery-main"><img src={p.images?.[imgIdx] || p.images?.[0]} alt={p.name} key={imgIdx} decoding="async" fetchPriority="high" /></div>
           {p.images?.length > 1 && <div className="thumbs">{p.images.map((im: string, i: number) => <button key={i} className={i === imgIdx ? "on" : ""} onClick={() => setImgIdx(i)} aria-label={`View image ${i + 1}`}><img src={im.replace("w=1200", "w=300")} alt="" loading="lazy" /></button>)}</div>}
           {p.specs?.length > 0 && (<><h2 style={{ fontSize: 24, marginTop: 40 }}>Tech Specs</h2><table className="spec-table"><tbody>{p.specs.map((s: any, i: number) => <tr key={i}><td>{s.k}</td><td>{s.v}</td></tr>)}</tbody></table></>)}
         </div>
@@ -48,7 +48,7 @@ export default function ProductDetail({ p, reviews, related, categoryName }: { p
           {variants.length > 1 && (<><p className="opt-label">Configuration</p>
             <div className="variant-grid">{variants.map((v: any) => (
               <button key={v.id} className={`variant ${variant?.id === v.id ? "on" : ""}`} disabled={v.stock === 0} onClick={() => { setVariant(v); setQty(q => Math.min(q, Math.max(1, v.stock))); }} aria-pressed={variant?.id === v.id}>
-                <b>{v.label}</b><span>{v.stock > 0 ? `${v.stock} available` : "Out of stock"}</span><span className="vprice">{v.modifier ? (v.modifier > 0 ? "+" : "−") + formatNGN(Math.abs(v.modifier)).replace("NGN", "").trim() : ""} {v.modifier ? formatNGN(p.price + v.modifier) : formatNGN(p.price)}</span>
+                <b>{v.label}</b><span>{v.stock > 0 ? `${v.stock} available` : "Out of stock"}</span><span className="vprice">{formatNGN(p.price + (v.modifier || 0))}</span>
               </button>))}</div></>)}
 
           <p className="opt-label" style={{ marginBottom: 10 }}>Quantity</p>

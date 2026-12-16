@@ -27,15 +27,22 @@ export default async function StorePage({ searchParams }: { searchParams: Promis
   const presetTitle = filter === "new" ? "New Arrivals" : filter === "featured" ? "Featured" : filter === "deals" ? "Deals & Offers" : sp.q ? `Results for “${sp.q}”` : cat ? cat.name : "Store";
   const presetSub = filter === "deals" ? "Save on selected products — prices include discounts already applied." : cat ? cat.tagline : "The best way to buy the products you love.";
   const linkFor = (p: number) => { const u = new URLSearchParams(Object.entries(sp).filter(([, v]) => v) as any); u.set("page", String(p)); return `/store?${u.toString()}`; };
+  const isHome = !sp.q && !sp.category && !filter && !sp.sellerId;
   return (
-    <main>
+    <main style={{ background: "var(--grey)" }}>
       <div className="wrap-wide">
         <nav className="crumbs" aria-label="Breadcrumb"><Link href="/">Home</Link> <ChevronRight size={12} style={{ verticalAlign: -2 }} /> <span>Store</span>{cat && <> <ChevronRight size={12} style={{ verticalAlign: -2 }} /> {cat.name}</>}</nav>
         <div className="page-head" style={{ paddingTop: 6 }}>
-          <h1>{presetTitle}</h1><p>{presetSub} {total} product{total !== 1 ? "s" : ""}.</p>
+          <h1>{isHome ? <>Store. <span className="gradient-text">The best way to buy the products you love.</span></> : presetTitle}</h1><p>{presetSub} {total} product{total !== 1 ? "s" : ""}.</p>
         </div>
       </div>
       <div className="wrap-wide" style={{ paddingBottom: 90 }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 26 }} aria-label="Quick categories">
+          <Link href="/store" className={`chip ${!sp.category && !filter ? "on" : ""}`}>All</Link>
+          {cats.map((c: any) => <Link key={c.id} href={`/store?category=${c.slug}`} className={`chip ${sp.category === c.slug ? "on" : ""}`}>{c.name}</Link>)}
+          <Link href="/store?filter=new" className={`chip ${filter === "new" ? "on" : ""}`}>New</Link>
+          <Link href="/store?filter=deals" className={`chip ${filter === "deals" ? "on" : ""}`}>Deals</Link>
+        </div>
         <div className="shop-layout">
           <form className="filters" method="get" action="/store" aria-label="Product filters">
             <input type="hidden" name="page" value="1" />

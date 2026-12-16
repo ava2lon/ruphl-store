@@ -301,3 +301,116 @@ footer.site{background:var(--grey);color:var(--muted);font-size:12px;margin-top:
 .trust h3{font-size:16px;margin:12px 0 6px}.trust p{font-size:13px;color:var(--muted);margin:0;line-height:1.5}
 @media(max-width:900px){.trust-grid{grid-template-columns:1fr 1fr}}
 @media (prefers-reduced-motion: reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+
+/* ============ PHASE 2 — Apple Store visual refinement layer ============
+   Design tokens (single source of truth, see docs/DESIGN_SYSTEM.md) */
+:root{
+  --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:24px; --space-6:32px; --space-7:48px; --space-8:64px;
+  --radius-card:18px; --radius-panel:24px; --radius-pill:980px;
+  --shadow-card:0 4px 20px rgba(0,0,0,.06); --shadow-card-hover:0 14px 34px rgba(0,0,0,.11); --shadow-panel:0 24px 48px rgba(0,0,0,.14);
+  --text-hero:clamp(38px,5.4vw,56px); --text-section:clamp(28px,3.4vw,40px); --text-tile:clamp(30px,3.2vw,40px);
+  --ease:cubic-bezier(.28,.11,.32,1);
+}
+.wrap-wide{max-width:1100px}
+body{letter-spacing:-.006em}
+/* Nav — Apple spreads items edge-to-edge across the 1024px measure */
+.topnav-inner{justify-content:space-between;gap:0}
+.topnav-inner .nav-icons{margin-left:0}
+.brand{font-size:20px;font-weight:600}
+.nav-link{font-size:12px;letter-spacing:.01em}
+@media(min-width:901px){ .topnav-inner .brand{margin-right:10px} }
+/* Account dropdown */
+.acct-wrap{position:relative}
+.acct-menu{position:absolute;right:0;top:44px;width:292px;background:#fff;border-radius:var(--radius-panel);box-shadow:var(--shadow-panel);padding:20px 10px 12px;animation:fadeDown .18s var(--ease) both;z-index:70;border:1px solid var(--line-soft)}
+.acct-menu h4{margin:0 16px 4px;font-size:15px}
+.acct-menu .acct-sub{margin:0 16px 12px;font-size:12px;color:var(--muted)}
+.acct-menu a,.acct-menu button{display:flex;align-items:center;gap:11px;width:100%;padding:10px 16px;font-size:14px;border-radius:10px;border:0;background:none;text-align:left;color:var(--ink)}
+.acct-menu a:hover,.acct-menu button:hover{background:var(--grey)}
+.acct-menu hr{border:0;border-top:1px solid var(--line-soft);margin:10px 16px}
+/* Search quick links (Apple-style list rows) */
+.ql-title{font-size:12px;font-weight:600;color:var(--muted);margin:22px 4px 8px}
+.ql-row{display:flex;align-items:center;gap:12px;width:100%;padding:9px 10px;font-size:15px;border-radius:10px;border:0;background:none;text-align:left;color:var(--ink)}
+.ql-row:hover{background:var(--grey);color:var(--blue)}
+/* Mobile menu — full-screen, intentionally designed */
+@media(max-width:900px){
+  .mobile-panel{position:fixed;top:48px;left:0;right:0;height:calc(100dvh - 48px);overflow-y:auto;padding:/release 6px 40px;padding:10px 26px 44px;z-index:55}
+  .mobile-panel a{font-size:24px;padding:15px 0}
+  .mobile-panel .m-cat{font-size:16px;font-weight:500;padding:11px 0;color:var(--ink)}
+}
+/* Hero — cinematic, edge-to-edge product shot */
+.hero{padding-top:54px}
+.hero h1{font-size:var(--text-hero);font-weight:700}
+.hero .sub{font-size:clamp(18px,2.2vw,24px)}
+.hero-img{height:min(58vw,540px);border-radius:0;max-width:1120px}
+/* Promo tiles — Apple campaign proportions */
+.tile{min-height:560px;padding-top:52px}
+.tile h2{font-size:var(--text-tile)}
+.tile img{height:330px;max-width:600px}
+.tile .tile-links{margin-bottom:30px}
+/* Section rhythm + Apple-scale headings */
+.section-head h2{font-size:var(--text-section);font-weight:700}
+.section{padding:64px 0}
+/* Latest rail — larger Apple cards + functional arrows */
+.rail{grid-auto-columns:min(322px,82vw)}
+.rail-card{min-height:470px;border-radius:var(--radius-card);box-shadow:var(--shadow-card)}
+.rail-card:hover{box-shadow:var(--shadow-card-hover)}
+.rail-card img{min-height:210px}
+.rail-wrap{position:relative}
+.rail-btn{position:absolute;top:38%;z-index:5;width:46px;height:46px;border-radius:50%;border:0;background:rgba(255,255,255,.92);box-shadow:0 4px 16px rgba(0,0,0,.16);display:grid;place-items:center;color:var(--ink);transition:transform .18s,background .18s}
+.rail-btn:hover{background:#fff;transform:scale(1.06)}
+.rail-btn.left{left:-8px}.rail-btn.right{right:-8px}
+@media(max-width:900px){.rail-btn{display:none}}
+/* Apple store product cards — white tile, minimal text, pill Buy */
+.p-card{background:#fff;border:1px solid var(--line-soft);border-radius:var(--radius-card);box-shadow:var(--shadow-card);overflow:hidden;display:flex;flex-direction:column;transition:transform .25s var(--ease),box-shadow .25s var(--ease)}
+.p-card:hover{transform:translateY(-3px);box-shadow:var(--shadow-card-hover)}
+.p-card .imgwrap{border-radius:0;aspect-ratio:1/.92}
+.p-card .p-info{padding:16px 18px 18px;display:flex;flex-direction:column;flex:1}
+.p-card .new-label{font-size:12px;font-weight:700;color:#b64400;margin:0 0 6px}
+.p-card .p-tagline{min-height:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.price-row{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;margin-top:auto;padding-top:10px}
+.buy-pill{background:var(--btn);color:#fff;border:0;border-radius:var(--radius-pill);padding:8px 19px;font-size:14px;font-weight:500;transition:background .2s;white-space:nowrap}
+.buy-pill:hover{background:var(--btn-hover)}
+.buy-pill[disabled]{background:var(--grey2);color:var(--faint);cursor:not-allowed}
+.dots{margin-bottom:6px}
+/* Scroll reveal */
+.reveal{opacity:0;transform:translateY(20px);transition:opacity .6s var(--ease),transform .6s var(--ease);will-change:opacity,transform}
+.reveal.in{opacity:1;transform:none}
+@media (prefers-reduced-motion: reduce){.reveal{opacity:1;transform:none;transition:none}}
+/* Bag free-shipping progress */
+.ship-track{height:6px;background:var(--grey2);border-radius:99px;overflow:hidden;margin:10px 0 6px}
+.ship-fill{height:100%;background:var(--green);border-radius:99px;transition:width .5s var(--ease)}
+/* PDP sticky gallery + image transition */
+@media(min-width:901px){.detail-grid>div:first-child{position:sticky;top:76px}}
+.gallery-main img{animation:galIn .35s var(--ease) both}
+@keyframes galIn{from{opacity:.35;transform:scale(.995)}to{opacity:1;transform:none}}
+/* Editorial wide banner */
+.editorial{border-radius:28px;overflow:hidden;background:#000;color:#f5f5f7;display:grid;grid-template-columns:1fr 1fr;align-items:center}
+.editorial-copy{padding:52px 54px}
+.editorial-copy h2{font-size:clamp(30px,3.6vw,44px);margin:0 0 12px;letter-spacing:-.015em;line-height:1.08}
+.editorial-copy p{color:#a1a1a6;font-size:18px;line-height:1.45;margin:0 0 22px}
+.editorial img{width:100%;height:100%;min-height:340px;object-fit:cover}
+@media(max-width:800px){.editorial{grid-template-columns:1fr}.editorial-copy{padding:40px 28px}}
+/* Footer legal row */
+.foot-legal{max-width:1024px;margin:0 auto;padding:14px 22px 28px;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;font-size:12px}
+.foot-legal nav{display:flex;gap:0;flex-wrap:wrap}
+.foot-legal nav a{padding:0 10px;border-right:1px solid var(--line)}
+.foot-legal nav a:last-child{border-right:0}
+.foot-legal a:hover{color:var(--ink);text-decoration:underline}
+/* Phase 2 fixes from screenshot review */
+.crumbs{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.price-row>div{min-width:0}
+.p-info .now{font-size:15px}
+@media(max-width:640px){.promo-bar{font-size:12px;padding:10px 14px}}
+
+/* Phase 2 screenshot fixes: heading weights + hero edge blend */
+h1,h2,h3{font-weight:600}
+.page-head h1{font-weight:700}
+.detail-copy h1{font-weight:700}
+.tile h2{font-weight:700}
+.rail-card h3{font-weight:600}
+.p-card .p-info h3{font-weight:600}
+.hero-shot{position:relative;max-width:1120px;margin:0 auto}
+.hero-shot::before,.hero-shot::after{content:"";position:absolute;top:0;bottom:0;width:18%;z-index:2;pointer-events:none}
+.hero-shot::before{left:0;background:linear-gradient(to right,#000,transparent)}
+.hero-shot::after{right:0;background:linear-gradient(to left,#000,transparent)}
+.hero-shot .hero-img{mask-image:linear-gradient(to bottom,#000 78%,transparent)}
