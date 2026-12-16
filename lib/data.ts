@@ -1,6 +1,7 @@
 import { dbAll, dbGet, dbPut, type Rec } from "./db";
 import { seedCategories, seedProducts, seedReviews, seedSellers, seedSettings, seedUsers } from "./seed";
 import { shippingFor, formatNGN } from "./pricing";
+import { recordMovement } from "./inventory";
 
 let seeded = false;
 export async function ensureSeed() {
@@ -15,7 +16,7 @@ export async function ensureSeed() {
   }
   seeded = true;
 }
-export const publicUser = (u: Rec) => ({ id: u.id, name: u.name, email: u.email, role: u.role, phone: u.phone || "", address: u.address || null, wishlist: u.wishlist || [], createdAt: u.createdAt });
+export const publicUser = (u: Rec) => ({ id: u.id, name: u.name, email: u.email, role: u.role, emailVerified: Boolean(u.emailVerified), phone: u.phone || "", address: u.address || null, wishlist: u.wishlist || [], createdAt: u.createdAt });
 export async function getCategories() { await ensureSeed(); return (await dbAll("categories")).filter((c: any) => c.active !== false).sort((a: any, b: any) => a.name.localeCompare(b.name)); }
 export async function getAllCategories() { await ensureSeed(); return await dbAll("categories"); }
 export async function getSettings() { await ensureSeed(); return (await dbGet("settings", "main")) || seedSettings; }
@@ -69,16 +70,50 @@ export async function saveCart(ownerKey: string, items: { productId: string; var
   return getCart(ownerKey);
 }
 export async function clearCart(ownerKey: string) { await saveCart(ownerKey, []); }
-// ---- Orders ----
+// ---- Orders, payments ledger, coupons, seller sub-orders ----
+export async function recordPayment(provider: string, reference: string, order: any, status: string) {
+  const id = `${provider}_${String(reference || order.payment?.reference || order.id).replace(/[^A-Za-z0-9_-]/g, "")}`;
+  const rec = { id, provider, reference: reference || order.payment?.reference || "", orderId: order.id, amount: order.total, currency: order.currency || "NGN", status, updatedAt: new Date().toISOString() };
+  await dbPut("payments", id, rec);
+  return rec;
+}
+export function subordersFor(items: any[], commissionPercent: number) {
+  const groups: Record<string, any> = {};
+  for (const it of items) {
+    const key = it.sellerId || "";
+    if (!groups[key]) groups[key] = { sellerId: key, items: [], subtotal: 0, status: "PENDING_PAYMENT", commissionPercent, commission: 0, trackingCode: "", carrier: "" };
+    groups[key].items.push(it); groups[key].subtotal += it.price * it.qty;
+  }
+  return Object.values(groups).map((g: any) => ({ ...g, commission: Math.round(g.subtotal * commissionPercent / 100) }));
+}
+export async function couponDiscount(code: string, subtotal: number): Promise<{ discount: number; coupon?: any; error?: string }> {
+  const clean = String(code || "").trim().toUpperCase();
+  if (!clean) return { discount: 0 };
+  const c = (await dbAll("coupons")).find((x: any) => String(x.code).toUpperCase() === clean && x.active !== false);
+  if (!c) return { discount: 0, error: "Coupon code is not valid." };
+  if (c.expiresAt && Date.now() > new Date(c.expiresAt).getTime()) return { discount: 0, error: "This coupon has expired." };
+  if (c.usageLimit && (c.usedCount || 0) >= Number(c.usageLimit)) return { discount: 0, error: "This coupon is no longer available." };
+  const discount = c.type === "fixed" ? Math.min(Number(c.value) || 0, subtotal) : Math.round(subtotal * Number(c.value || 0) / 100);
+  return { discount: Math.max(0, discount), coupon: c };
+}
+export async function redeemCoupon(coupon: any) {
+  if (!coupon) return;
+  await dbPut("coupons", coupon.id, { ...coupon, usedCount: (coupon.usedCount || 0) + 1 });
+}
 export async function markOrderPaid(order: any, provider: string, reference: string) {
   if (order.status === "PAID" || order.status === "PROCESSING" || order.status === "SHIPPED" || order.status === "DELIVERED") return order;
-  // Decrement stock once payment is verified by the provider.
+  // Decrement stock once payment is verified by the provider (never below zero)
+  // and record every movement in the inventory ledger.
   for (const it of order.items) {
     const p = await dbGet("products", it.productId); if (!p) continue;
-    p.variants = (p.variants || []).map((v: any) => v.id === it.variantId ? { ...v, stock: Math.max(0, (v.stock || 0) - it.qty) } : v);
+    const before = (p.variants || []).find((v: any) => v.id === it.variantId)?.stock || 0;
+    const after = Math.max(0, before - it.qty);
+    p.variants = (p.variants || []).map((v: any) => v.id === it.variantId ? { ...v, stock: after } : v);
     await dbPut("products", p.id, p);
+    await recordMovement({ productId: p.id, variantId: it.variantId, sellerId: it.sellerId || p.sellerId, delta: after - before, stockBefore: before, stockAfter: after, reason: "ORDER_PAID", refId: order.id });
   }
-  const updated = { ...order, status: "PROCESSING", payment: { ...(order.payment || {}), provider, reference, status: "paid", paidAt: new Date().toISOString() }, timeline: [...(order.timeline || []), { status: "PROCESSING", at: new Date().toISOString(), note: `Payment verified via ${provider}` }] };
+  await recordPayment(provider, reference, order, "paid");
+  const updated = { ...order, status: "PROCESSING", suborders: (order.suborders || subordersFor(order.items, 0)).map((g: any) => g.status === "PENDING_PAYMENT" ? { ...g, status: "PROCESSING" } : g), payment: { ...(order.payment || {}), provider, reference, status: "paid", paidAt: new Date().toISOString() }, timeline: [...(order.timeline || []), { status: "PROCESSING", at: new Date().toISOString(), note: `Payment verified via ${provider}` }] };
   await dbPut("orders", updated.id, updated); return updated;
 }
 export { shippingFor, formatNGN };

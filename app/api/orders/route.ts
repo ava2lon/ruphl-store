@@ -1,5 +1,6 @@
 import { dbAll, dbGet, dbPut } from "@/lib/db";
-import { ensureSeed, getCart, clearCart } from "@/lib/data";
+import { ensureSeed, getCart, clearCart, getSettings, couponDiscount, redeemCoupon, subordersFor } from "@/lib/data";
+import { audit } from "@/lib/audit";
 import { getSessionUser, getGuestId } from "@/lib/auth";
 import { err, ok, body } from "@/lib/api";
 import { uid, shippingFor } from "@/lib/pricing";
@@ -38,18 +39,27 @@ export async function POST(req: Request) {
     items.push({ productId: p.id, slug: p.slug, name: p.name, image: p.images?.[0] || "", variantId: v.id, variantLabel: v.label, price: p.price + (v.modifier || 0), qty: it.qty, sellerId: p.sellerId || "" });
   }
   const subtotal = items.reduce((s: number, i: any) => s + i.price * i.qty, 0);
+  const couponCode = String(b.couponCode || "").trim().toUpperCase();
+  const cd = await couponDiscount(couponCode, subtotal);
+  if (cd.error) return err(cd.error);
+  const discount = cd.discount || 0;
+  const settings = await getSettings();
+  const commissionPercent = Number(settings.commissionPercent ?? 10);
   const method = ["standard", "express", "pickup"].includes(b.shippingMethod) ? b.shippingMethod : "standard";
   const shipping = shippingFor(subtotal, method);
   const provider = b.provider === "flutterwave" ? "flutterwave" : "paystack";
   const id = uid("ord");
   const order: any = {
     id, userId: user?.id || ("guest:" + email), userName: user?.name || addr.fullName, email,
-    items, subtotal, shipping, total: subtotal + shipping, currency: "NGN", status: "PENDING_PAYMENT",
+    items, subtotal, discount, couponCode: discount ? couponCode : undefined, shipping, total: subtotal - discount + shipping, currency: "NGN", status: "PENDING_PAYMENT",
+    suborders: subordersFor(items, commissionPercent), shipments: [],
     shippingMethod: method, address: { fullName: addr.fullName, phone: addr.phone || "", line1: addr.line1, line2: addr.line2 || "", city: addr.city, state: addr.state || "", country: addr.country || "Nigeria" },
     payment: { provider, reference: "RPH-" + id.slice(-10).toUpperCase() + "-" + Date.now().toString(36).toUpperCase(), status: "pending" },
     tracking: "Not shipped yet", timeline: [{ status: "PENDING_PAYMENT", at: new Date().toISOString(), note: "Order created — awaiting payment" }], createdAt: new Date().toISOString(),
   };
   await dbPut("orders", id, order);
+  await redeemCoupon(cd.coupon);
+  await audit(user?.id || null, user?.role, "order.created", "order", id, { total: order.total, discount, sellers: order.suborders.map((g: any) => g.sellerId) });
   await clearCart(key);
   return ok({ order }, 201);
 }

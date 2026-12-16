@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import crypto from "node:crypto";
-import { dbGet } from "./db";
+import { dbGet, dbAll, dbPut } from "./db";
 import { ensureSeed, publicUser } from "./data";
 
 const SECRET = process.env.AUTH_SECRET || "ruphl-dev-secret-change-me-in-production";
@@ -40,3 +40,25 @@ export async function getGuestId(): Promise<string> {
   if (!g) { g = "guest_" + crypto.randomUUID(); c.set("ruphl_guest", g, { httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 30 }); }
   return g;
 }
+
+// ---- Single-use auth tokens (password recovery & email verification) ----
+// Only the SHA-256 hash is stored; the raw token travels in the emailed link.
+const tokenHash = (raw: string) => crypto.createHash("sha256").update(raw).digest("hex");
+export type TokenKind = "reset" | "verify";
+export async function createAuthToken(kind: TokenKind, userId: string) {
+  const raw = crypto.randomBytes(32).toString("hex");
+  const id = "tok_" + crypto.randomUUID();
+  const ttlMs = kind === "reset" ? 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
+  await dbPut("tokens", id, { id, kind, userId, tokenHash: tokenHash(raw), expiresAt: Date.now() + ttlMs, used: false, createdAt: new Date().toISOString() });
+  return { raw, id };
+}
+export async function consumeAuthToken(kind: TokenKind, raw: string) {
+  if (!raw) return null;
+  const h = tokenHash(raw);
+  const all = await dbAll("tokens");
+  const t = all.find((x: any) => x.kind === kind && x.tokenHash === h && !x.used && x.expiresAt > Date.now());
+  if (!t) return null;
+  await dbPut("tokens", t.id, { ...t, used: true, usedAt: new Date().toISOString() });
+  return t;
+}
+export const exposeDevTokens = () => process.env.RUPHL_EXPOSE_DEV_TOKENS === "1";

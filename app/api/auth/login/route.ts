@@ -2,7 +2,9 @@ import { dbAll } from "@/lib/db";
 import { ensureSeed, publicUser } from "@/lib/data";
 import { verifyPassword, setSession } from "@/lib/auth";
 import { err, ok, body } from "@/lib/api";
+import { clientIp, rateLimited, tooManyAttempts } from "@/lib/ratelimit";
 export async function POST(req: Request) {
+  if (rateLimited("login:" + clientIp(req), 20)) return tooManyAttempts();
   await ensureSeed();
   const b = await body(req);
   const email = String(b.email || "").trim().toLowerCase(); const password = String(b.password || "");

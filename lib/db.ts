@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Pool } from "pg";
 
 export type Rec = Record<string, any>;
-export const COLLECTIONS = ["users", "sellers", "products", "orders", "reviews", "categories", "settings", "carts"] as const;
+export const COLLECTIONS = ["users", "sellers", "products", "orders", "reviews", "categories", "settings", "carts", "payments", "webhook_events", "inventory_movements", "audit_logs", "tokens", "coupons"] as const;
 export type Collection = (typeof COLLECTIONS)[number];
 function assertCol(c: string): Collection { if (!(COLLECTIONS as readonly string[]).includes(c)) throw new Error("Unknown collection " + c); return c as Collection; }
 

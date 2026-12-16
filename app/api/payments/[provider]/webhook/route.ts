@@ -1,4 +1,4 @@
-import { dbAll } from "@/lib/db";
+import { dbAll, dbGet, dbPut } from "@/lib/db";
 import { ensureSeed, markOrderPaid } from "@/lib/data";
 import { err, ok } from "@/lib/api";
 import { paystackWebhookValid, flutterwaveVerify } from "@/lib/payments";
@@ -13,15 +13,21 @@ export async function POST(req: Request, { params }: { params: Promise<{ provide
     const order = (await dbAll("orders")).find((o: any) => o.payment?.reference === reference);
     if (!order) return ok({ received: true });
     if (amount !== Math.round(order.total * 100)) return err("Amount mismatch.", 402);
+    const eventId = `paystack_${String(reference).replace(/[^A-Za-z0-9_-]/g, "")}_${String(evt.event || "charge")}`;
+    if (await dbGet("webhook_events", eventId)) return ok({ received: true, duplicate: true });
+    await dbPut("webhook_events", eventId, { id: eventId, provider, eventKey: eventId, eventType: String(evt.event), reference: String(reference), orderId: order.id, processedAt: new Date().toISOString() });
     await markOrderPaid(order, "paystack", reference); return ok({ received: true });
   }
   if (provider === "flutterwave") {
     const secretHash = process.env.FLUTTERWAVE_WEBHOOK_SECRET;
     if (secretHash && req.headers.get("verif-hash") !== secretHash) return err("Invalid signature.", 401);
     const txId = evt?.data?.id || evt?.id; if (!txId) return ok({ received: true });
+    const eventId = `flutterwave_${txId}`;
+    if (await dbGet("webhook_events", eventId)) return ok({ received: true, duplicate: true });
     try {
       const v: any = await flutterwaveVerify(String(txId));
       const order = (await dbAll("orders")).find((o: any) => o.payment?.reference === v.reference);
+      await dbPut("webhook_events", eventId, { id: eventId, provider, eventKey: eventId, eventType: String(evt?.event || "charge.completed"), reference: String(v.reference || ""), orderId: order?.id || "", processedAt: new Date().toISOString() });
       if (order && v.success && Number(v.amountNGN) === Number(order.total)) await markOrderPaid(order, "flutterwave", v.reference);
     } catch { return err("Verification failed.", 502); }
     return ok({ received: true });
