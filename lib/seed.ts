@@ -53,4 +53,13 @@ export const seedReviews = [
   { id: "r4", productId: "p_arc-book", userId: "u_buyer", name: "Ibrahim S.", rating: 5, comment: "Silent under load and the screen is gorgeous for editing.", createdAt: now },
   { id: "r5", productId: "p_orbit-watch", userId: "u_buyer", name: "Funmi K.", rating: 4, comment: "Sleep tracking changed my routine. Band is comfortable.", createdAt: now },
 ];
+export const seedCollections = [
+  { id: "col_new", slug: "new-arrivals", title: "New Arrivals", description: "The latest additions to RUPHL", rule: { kind: "filter", isNew: true }, active: true, sort: 1 },
+  { id: "col_best", slug: "best-sellers", title: "Best Sellers", description: "What Nigeria is buying most", rule: { kind: "best-sellers" }, active: true, sort: 2 },
+  { id: "col_trending", slug: "trending-now", title: "Trending Now", description: "Most viewed and fastest moving right now", rule: { kind: "trending" }, active: true, sort: 3 },
+  { id: "col_premium", slug: "premium-picks", title: "Premium Picks", description: "Flagship picks hand-selected by our editors", rule: { kind: "filter", featured: true }, active: true, sort: 4 },
+  { id: "col_deals", slug: "exclusive-deals", title: "Exclusive Deals", description: "Limited-time price drops", rule: { kind: "filter", deals: true }, active: true, sort: 5 },
+  { id: "col_budget", slug: "under-200k", title: "Under ₦200,000", description: "Great tech that respects your budget", rule: { kind: "filter", maxPrice: 200000 }, active: true, sort: 6 },
+];
+
 export const seedSettings = { id: "main", commissionPercent: 10, currency: "NGN", freeShippingThreshold: 100000, supportEmail: "support@ruphl.store" };

@@ -7,6 +7,8 @@ import { uid } from "@/lib/pricing";
 import { buildSuborders } from "@/lib/finance";
 import { shippingFeeFor, estimatedDelivery } from "@/lib/shipping";
 import { notifyOrderEvent } from "@/lib/notify";
+import { loyaltyConfig, getLoyaltyProfile, spendForOrder, pointsDiscountFor } from "@/lib/loyalty";
+import { recordEvent } from "@/lib/discovery";
 
 export async function GET(req: Request) {
   await ensureSeed();
@@ -50,18 +52,31 @@ export async function POST(req: Request) {
   }
   const subtotal = items.reduce((s: number, i: any) => s + i.price * i.qty, 0);
   const couponCode = String(b.couponCode || "").trim().toUpperCase();
-  const cd = await couponDiscount(couponCode, subtotal);
+  const cd = await couponDiscount(couponCode, subtotal, { items, userId: user?.id });
   if (cd.error) return err(cd.error);
   const discount = cd.discount || 0;
+  // Loyalty redemption: validated server-side against the ledger balance.
+  const settings0 = await getSettings();
+  const lcfg = loyaltyConfig(settings0);
+  let pointsToRedeem = 0, pointsDiscount = 0;
+  if (b.pointsToRedeem && user?.id) {
+    pointsToRedeem = Math.max(0, Math.round(Number(b.pointsToRedeem) || 0));
+    if (pointsToRedeem > 0) {
+      const profile = await getLoyaltyProfile(user.id, settings0);
+      if (!profile || profile.points < pointsToRedeem) return err("Not enough reward points for this redemption.");
+      pointsDiscount = pointsDiscountFor(pointsToRedeem, lcfg, Math.max(0, subtotal - discount));
+      if (pointsDiscount <= 0) { pointsToRedeem = 0; }
+    }
+  }
   const settings = await getSettings();
   const method = ["standard", "express", "pickup"].includes(b.shippingMethod) ? b.shippingMethod : "standard";
-  const { fee: shipping, freeShipping } = shippingFeeFor(subtotal - discount, method, addr.state ? String(addr.state) : undefined, settings);
+  const { fee: shipping, freeShipping } = shippingFeeFor(subtotal - discount - pointsDiscount, method, addr.state ? String(addr.state) : undefined, settings);
   const estimate = estimatedDelivery(method);
   const provider = b.provider === "flutterwave" ? "flutterwave" : "paystack";
   const id = uid("ord");
   const order: any = {
     id, userId: user?.id || ("guest:" + email), userName: user?.name || addr.fullName, email,
-    items, subtotal, discount, couponCode: discount ? couponCode : undefined, shipping, total: subtotal - discount + shipping, currency: "NGN", status: "PENDING_PAYMENT",
+    items, subtotal, discount, couponCode: discount ? couponCode : undefined, pointsDiscount, loyaltyPointsSpent: pointsToRedeem, shipping, total: subtotal - discount - pointsDiscount + shipping, currency: "NGN", status: "PENDING_PAYMENT",
     suborders: buildSuborders(items, settings), shipments: [], idempotencyKey: idemKey || undefined, refundedTotal: 0,
     shippingBreakdown: { method, fee: shipping, freeShipping, estimatedFrom: estimate.from, estimatedTo: estimate.to, estimateLabel: estimate.label },
     shippingMethod: method, address: { fullName: addr.fullName, phone: addr.phone || "", line1: addr.line1, line2: addr.line2 || "", city: addr.city, state: addr.state || "", country: addr.country || "Nigeria" },
@@ -70,6 +85,8 @@ export async function POST(req: Request) {
   };
   await dbPut("orders", id, order);
   await redeemCoupon(cd.coupon);
+  if (pointsToRedeem > 0 && user) await spendForOrder(user.id, pointsToRedeem, id, settings);
+  await recordEvent({ type: "checkout_start", userId: user?.id || "", sessionId: "" }).catch(() => {});
   await audit(user?.id || null, user?.role, "order.created", "order", id, { total: order.total, discount, sellers: order.suborders.map((g: any) => g.sellerId) });
   await notifyOrderEvent(order, "order_confirmation", `Order ${id.slice(0, 12)}… created — awaiting payment`, `Order ${id} totals NGN ${order.total.toLocaleString("en-NG")}${discount ? ` (including your NGN ${discount.toLocaleString("en-NG")} coupon discount)` : ""}. Complete payment to confirm; sellers are notified as soon as payment is verified.`, { emailBuyer: true, notifySellers: true });
   await clearCart(key);

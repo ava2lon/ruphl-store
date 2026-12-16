@@ -26,6 +26,8 @@ export async function GET() {
     payments: (await dbAll("payments")).sort((a: any, b: any) => String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, 50),
     inventoryMovements: await listMovements({ limit: 50 }),
     audit: await listAudit(50),
+    tickets: (await dbAll("support_tickets")).sort((x: any, y: any) => String(y.createdAt).localeCompare(String(x.createdAt))).slice(0, 50),
+    collections: (await dbAll("collections")).sort((x: any, y: any) => (x.sort || 99) - (y.sort || 99)),
   });
 }
 export async function POST(req: Request) {
@@ -61,7 +63,14 @@ export async function POST(req: Request) {
     const value = Number(b.value || 0);
     if (!(value > 0) || (type === "percent" && value > 100)) return err("Coupon value is invalid.");
     if ((await dbAll("coupons")).some((c: any) => String(c.code).toUpperCase() === code)) return err("A coupon with this code already exists.", 409);
-    const coupon = { id: uid("cpn"), code, type, value, maxDiscount: b.maxDiscount ? Math.round(Number(b.maxDiscount)) : null, expiresAt: b.expiresAt || null, usageLimit: b.usageLimit ? Math.round(Number(b.usageLimit)) : null, usedCount: 0, active: true, createdAt: new Date().toISOString() };
+    const coupon: any = { id: uid("cpn"), code, type, value, maxDiscount: b.maxDiscount ? Math.round(Number(b.maxDiscount)) : null, expiresAt: b.expiresAt || null, usageLimit: b.usageLimit ? Math.round(Number(b.usageLimit)) : null, usedCount: 0, active: true, createdAt: new Date().toISOString() };
+    if (b.minOrder) coupon.minOrder = Math.round(Number(b.minOrder));
+    if (b.scopeCategory) coupon.scopeCategory = String(b.scopeCategory);
+    if (b.scopeSellerId) coupon.scopeSellerId = String(b.scopeSellerId);
+    if (Array.isArray(b.scopeProductIds)) coupon.scopeProductIds = b.scopeProductIds.map(String).slice(0, 100);
+    if (b.firstOrderOnly) coupon.firstOrderOnly = true;
+    if (b.perUserLimit) coupon.perUserLimit = Math.max(1, Math.round(Number(b.perUserLimit)));
+    if (b.campaign) coupon.campaign = String(b.campaign).slice(0, 80);
     await dbPut("coupons", coupon.id, coupon); await audit(u.id, u.role, "coupon.created", "coupon", coupon.id, { code }); return ok({ coupon }, 201);
   }
   if (action === "delete-coupon") { await dbDelete("coupons", String(b.id)); await audit(u.id, u.role, "coupon.deleted", "coupon", String(b.id), {}); return ok({ done: true }); }
@@ -169,6 +178,57 @@ export async function POST(req: Request) {
     }
     await audit(u.id, u.role, "payments.reconciled", "payments", "", summary);
     return ok({ summary });
+  }
+  if (action === "adjust-loyalty") {
+    const userId = String(b.userId || ""); const points = Math.round(Number(b.points || 0));
+    if (!userId || !points) return err("userId and a non-zero points amount are required.");
+    const target = await dbGet("users", userId); if (!target) return err("User not found.", 404);
+    const { adjustPoints } = await import("@/lib/loyalty");
+    const txn = await adjustPoints(userId, points, String(b.reason || "Admin adjustment"), u.id);
+    await audit(u.id, u.role, "loyalty.adjusted", "user", userId, { points, txnId: txn.id });
+    return ok({ done: true, txn });
+  }
+  if (action === "moderate-review") {
+    const r = await dbGet("reviews", String(b.id)); if (!r) return err("Review not found.", 404);
+    const status = ["visible", "hidden", "pending", "reported"].includes(String(b.status)) ? String(b.status) : "visible";
+    await dbPut("reviews", r.id, { ...r, status });
+    await audit(u.id, u.role, "review.moderated", "review", r.id, { status });
+    if (r.userId) await notify({ userId: r.userId, type: "review_update", title: status === "visible" ? "Your review is now live" : "Review update", body: status === "visible" ? "Thanks — your review has been approved and is now visible." : `Your review status is now ${status.replaceAll("_", " ")}.`, orderId: undefined });
+    return ok({ done: true });
+  }
+  if (action === "create-collection" || action === "update-collection") {
+    const { cleanCollectionRule } = await import("@/lib/discovery");
+    const title = String(b.title || "").trim();
+    if (!title) return err("Collection title is required.");
+    const slug = String(b.slug || title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")).trim();
+    const existing = await dbAll("collections");
+    if (action === "create-collection" && existing.some((c: any) => c.slug === slug)) return err("A collection with this slug exists.", 409);
+    const id = action === "update-collection" ? String(b.id) : uid("col");
+    const prev = existing.find((c: any) => c.id === id) || {};
+    const rec = { ...prev, id, slug, title, description: String(b.description ?? prev.description ?? ""), rule: cleanCollectionRule(b.rule || prev.rule || {}), active: b.active === undefined ? (prev.active ?? true) : !!b.active, sort: b.sort !== undefined ? Number(b.sort) || 99 : (prev.sort ?? 99) };
+    await dbPut("collections", id, rec);
+    await audit(u.id, u.role, action === "create-collection" ? "collection.created" : "collection.updated", "collection", id, { slug });
+    return ok({ collection: rec }, action === "create-collection" ? 201 : 200);
+  }
+  if (action === "delete-collection") { await dbDelete("collections", String(b.id)); await audit(u.id, u.role, "collection.deleted", "collection", String(b.id), {}); return ok({ done: true }); }
+  if (action === "reply-ticket") {
+    const t = await dbGet("support_tickets", String(b.id)); if (!t) return err("Ticket not found.", 404);
+    const text = String(b.body || "").trim().slice(0, 2000); if (!text) return err("Reply text is required.");
+    const now = new Date().toISOString();
+    const updated = { ...t, messages: [...(t.messages || []), { role: "ADMIN", by: u.name, body: text, at: now }], updatedAt: now, status: t.status === "open" ? "in_progress" : t.status };
+    await dbPut("support_tickets", t.id, updated);
+    await audit(u.id, u.role, "support.reply", "support_ticket", t.id, {});
+    await notify({ userId: t.userId, type: "ticket_update", title: `Support reply: ${t.subject}`, body: text.slice(0, 200), orderId: t.orderId || undefined });
+    return ok({ done: true });
+  }
+  if (action === "set-ticket-status") {
+    const t = await dbGet("support_tickets", String(b.id)); if (!t) return err("Ticket not found.", 404);
+    if (!["open", "in_progress", "resolved", "closed"].includes(String(b.status))) return err("Invalid status.");
+    const updated = { ...t, status: String(b.status), updatedAt: new Date().toISOString() };
+    await dbPut("support_tickets", t.id, updated);
+    await audit(u.id, u.role, "support.status", "support_ticket", t.id, { status: b.status });
+    await notify({ userId: t.userId, type: "ticket_update", title: `Ticket ${String(b.status).replaceAll("_", " ")}: ${t.subject}`, body: `Your support ticket is now ${String(b.status).replaceAll("_", " ")}.`, orderId: t.orderId || undefined });
+    return ok({ done: true });
   }
   return err("Unknown action.");
 }

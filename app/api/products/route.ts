@@ -5,6 +5,7 @@ import { err, ok, body } from "@/lib/api";
 import { uid } from "@/lib/pricing";
 import { cleanProduct, uniqueSlug } from "@/lib/products";
 import { audit } from "@/lib/audit";
+import { recordEvent } from "@/lib/discovery";
 
 export async function GET(req: Request) {
   const sp = new URL(req.url).searchParams;
@@ -17,6 +18,7 @@ export async function GET(req: Request) {
     sellerId: sp.get("sellerId") || undefined, limit: sp.get("limit") ? Number(sp.get("limit")) : 60,
     offset: sp.get("offset") ? Number(sp.get("offset")) : 0,
   });
+  if (sp.get("q")) { const u = await getSessionUser().catch(() => null); await recordEvent({ type: "search", userId: u?.id || "", q: sp.get("q") || "" }).catch(() => {}); }
   return ok({ products, total });
 }
 export async function POST(req: Request) {

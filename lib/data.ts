@@ -1,5 +1,6 @@
 import { dbAll, dbGet, dbPut, type Rec } from "./db";
-import { seedCategories, seedProducts, seedReviews, seedSellers, seedSettings, seedUsers } from "./seed";
+import { seedCategories, seedCollections, seedProducts, seedReviews, seedSellers, seedSettings, seedUsers } from "./seed";
+import { earnForPaidOrder } from "./loyalty";
 import { shippingFor, formatNGN } from "./pricing";
 import { recordMovement } from "./inventory";
 import { recordCommissionsForOrder } from "./finance";
@@ -16,16 +17,17 @@ export async function ensureSeed() {
     for (const r of seedReviews) await dbPut("reviews", r.id, r);
     await dbPut("settings", "main", seedSettings);
   }
+  if (!(await dbAll("collections")).length) { for (const c of seedCollections) await dbPut("collections", c.id, c); }
   seeded = true;
 }
-export const publicUser = (u: Rec) => ({ id: u.id, name: u.name, email: u.email, role: u.role, emailVerified: Boolean(u.emailVerified), phone: u.phone || "", address: u.address || null, wishlist: u.wishlist || [], createdAt: u.createdAt });
+export const publicUser = (u: Rec) => ({ id: u.id, name: u.name, email: u.email, role: u.role, emailVerified: Boolean(u.emailVerified), phone: u.phone || "", address: u.address || null, wishlist: u.wishlist || [], referralCode: u.referralCode || "", loyaltyPoints: u.loyaltyPoints || 0, createdAt: u.createdAt });
 export async function getCategories() { await ensureSeed(); return (await dbAll("categories")).filter((c: any) => c.active !== false).sort((a: any, b: any) => a.name.localeCompare(b.name)); }
 export async function getAllCategories() { await ensureSeed(); return await dbAll("categories"); }
 export async function getSettings() { await ensureSeed(); return (await dbGet("settings", "main")) || seedSettings; }
 export async function getSellerForUser(userId: string) { await ensureSeed(); const ss = await dbAll("sellers"); return ss.find((s: any) => s.userId === userId) || null; }
 export async function getSellers() { await ensureSeed(); return await dbAll("sellers"); }
 export function variantPrice(p: any, v: any) { return p.price + (v?.modifier || 0); }
-export async function reviewsFor(productId: string) { await ensureSeed(); const r = (await dbAll("reviews")).filter((x: any) => x.productId === productId); return r.sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt))); }
+export async function reviewsFor(productId: string) { await ensureSeed(); const r = (await dbAll("reviews")).filter((x: any) => x.productId === productId && x.status !== "hidden" && x.status !== "pending"); return r.sort((a: any, b: any) => ((b.helpfulVotes?.length || 0) - (a.helpfulVotes?.length || 0)) || String(b.createdAt).localeCompare(String(a.createdAt))); }
 export async function ratingFor(productId: string) { const r = await reviewsFor(productId); if (!r.length) return { avg: 0, count: 0 }; return { avg: Math.round((r.reduce((s: number, x: any) => s + x.rating, 0) / r.length) * 10) / 10, count: r.length }; }
 export async function enrichProduct(p: any) { const r = await ratingFor(p.id); const seller = (await getSellers()).find((s: any) => s.id === p.sellerId); const from = Math.min(...(p.variants || [{ modifier: 0 }]).map((v: any) => p.price + (v.modifier || 0))); const totalStock = (p.variants || []).reduce((s: number, v: any) => s + (v.stock || 0), 0); return { ...p, rating: r.avg, reviewsCount: r.count, fromPrice: from, totalStock, sellerName: seller?.storeName || "RUPHL", sellerSlug: seller?.slug || "" }; }
 export async function getProducts(opts: { category?: string; q?: string; brand?: string; maxPrice?: number; inStock?: boolean; sort?: string; featured?: boolean; isNew?: boolean; deals?: boolean; sellerId?: string; status?: string; limit?: number; offset?: number } = {}) {
@@ -88,15 +90,37 @@ export function subordersFor(items: any[], commissionPercent: number) {
   }
   return Object.values(groups).map((g: any) => ({ ...g, commission: Math.round(g.subtotal * commissionPercent / 100) }));
 }
-export async function couponDiscount(code: string, subtotal: number): Promise<{ discount: number; coupon?: any; error?: string }> {
+export async function couponDiscount(code: string, subtotal: number, opts: { items?: any[]; userId?: string } = {}): Promise<{ discount: number; coupon?: any; error?: string; eligibleSubtotal?: number }> {
   const clean = String(code || "").trim().toUpperCase();
   if (!clean) return { discount: 0 };
   const c = (await dbAll("coupons")).find((x: any) => String(x.code).toUpperCase() === clean && x.active !== false);
   if (!c) return { discount: 0, error: "Coupon code is not valid." };
   if (c.expiresAt && Date.now() > new Date(c.expiresAt).getTime()) return { discount: 0, error: "This coupon has expired." };
   if (c.usageLimit && (c.usedCount || 0) >= Number(c.usageLimit)) return { discount: 0, error: "This coupon is no longer available." };
-  const discount = c.type === "fixed" ? Math.min(Number(c.value) || 0, subtotal) : Math.round(subtotal * Number(c.value || 0) / 100);
-  return { discount: Math.max(0, discount), coupon: c };
+  if (c.minOrder && subtotal < Number(c.minOrder)) return { discount: 0, error: `This coupon requires a minimum order of NGN ${Number(c.minOrder).toLocaleString("en-NG")}.` };
+  // Scoped promotions: discount applies only to eligible lines.
+  let eligible = subtotal;
+  const items = opts.items || [];
+  if (items.length && (c.scopeCategory || c.scopeSellerId || (Array.isArray(c.scopeProductIds) && c.scopeProductIds.length))) {
+    eligible = items.filter((i: any) =>
+      (!c.scopeCategory || i.category === c.scopeCategory) &&
+      (!c.scopeSellerId || i.sellerId === c.scopeSellerId) &&
+      (!Array.isArray(c.scopeProductIds) || !c.scopeProductIds.length || c.scopeProductIds.includes(i.productId))
+    ).reduce((sum: number, i: any) => sum + i.price * i.qty, 0);
+    if (eligible <= 0) return { discount: 0, error: "This coupon does not apply to the items in your bag." };
+  }
+  if (opts.userId) {
+    const userOrders = (await dbAll("orders")).filter((o: any) => o.userId === opts.userId);
+    const paidUserOrders = userOrders.filter((o: any) => ["PROCESSING", "SHIPPED", "OUT_FOR_DELIVERY", "DELIVERED", "PAID", "PARTIALLY_REFUNDED"].includes(o.status));
+    if (c.firstOrderOnly && paidUserOrders.length > 0) return { discount: 0, error: "This coupon is for first orders only." };
+    if (c.perUserLimit) {
+      const usedByUser = userOrders.filter((o: any) => o.couponCode === clean).length;
+      if (usedByUser >= Number(c.perUserLimit)) return { discount: 0, error: "You have already used this coupon." };
+    }
+  }
+  const raw = c.type === "fixed" ? Math.min(Number(c.value) || 0, eligible) : Math.round(eligible * Number(c.value || 0) / 100);
+  const discount = c.maxDiscount ? Math.min(raw, Number(c.maxDiscount)) : raw;
+  return { discount: Math.max(0, discount), coupon: c, eligibleSubtotal: eligible };
 }
 export async function redeemCoupon(coupon: any) {
   if (!coupon) return;
@@ -118,6 +142,7 @@ export async function markOrderPaid(order: any, provider: string, reference: str
   const updated = { ...order, status: "PROCESSING", suborders: (order.suborders || subordersFor(order.items, 0)).map((g: any) => g.status === "PENDING_PAYMENT" ? { ...g, status: "PROCESSING" } : g), payment: { ...(order.payment || {}), provider, reference, status: "paid", paidAt: new Date().toISOString() }, timeline: [...(order.timeline || []), { status: "PROCESSING", at: new Date().toISOString(), note: `Payment verified via ${provider}` }] };
   await dbPut("orders", updated.id, updated);
   await recordCommissionsForOrder(updated);
+  try { await earnForPaidOrder(updated, await getSettings()); } catch { /* points never block payment confirmation */ }
   await notifyOrderEvent(updated, "payment_success", `Payment confirmed — order ${updated.id.slice(0, 12)}…`, `Your payment for order ${updated.id} was verified. Your seller(s) will prepare your items for dispatch.`, { emailBuyer: true });
   return updated;
 }

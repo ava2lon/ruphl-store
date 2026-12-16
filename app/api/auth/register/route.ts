@@ -17,7 +17,13 @@ export async function POST(req: Request) {
   const users = await dbAll("users");
   if (users.some((u: any) => u.email === email)) return err("An account with this email already exists. Sign in instead.", 409);
   const id = uid("u");
-  const user = { id, name, email, passwordHash: hashPassword(password), role, emailVerified: false, phone: String(b.phone || ""), address: null, wishlist: [], createdAt: new Date().toISOString() };
+  const user: any = { id, name, email, passwordHash: hashPassword(password), role, emailVerified: false, phone: String(b.phone || ""), address: null, wishlist: [], createdAt: new Date().toISOString() };
+  const refCode = String(b.referredBy || b.ref || "").trim().toUpperCase();
+  if (refCode) {
+    const { referralCodeFor } = await import("@/lib/loyalty");
+    const referrer = users.find((u: any) => (u.referralCode ? u.referralCode === refCode : referralCodeFor(u) === refCode) && u.email !== email);
+    if (referrer) user.referredByUserId = referrer.id;
+  }
   await dbPut("users", id, user);
   let seller = null;
   if (role === "SELLER") {

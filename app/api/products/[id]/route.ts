@@ -28,6 +28,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const next: any = { ...cleaned, id: p.id, slug: p.slug, sellerId: (a.user as any).role === "ADMIN" ? (b.sellerId || p.sellerId) : p.sellerId, createdAt: p.createdAt };
   if (isSeller) { next.status = b.status === "DRAFT" ? "DRAFT" : "PENDING_REVIEW"; next.featured = p.featured; next.isNew = p.isNew; }
   await dbPut("products", id, next);
+  try { const { checkWishlistAlerts } = await import("@/lib/notify"); await checkWishlistAlerts(p, next); } catch {}
   // Record stock deltas (including newly added options) in the inventory ledger.
   for (const v of next.variants) {
     const before = (p.variants || []).find((x: any) => x.id === v.id)?.stock || 0;

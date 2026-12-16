@@ -134,6 +134,7 @@ export async function finalizeRefund(refund: any, order: any, opts: { actorId?: 
   const updated = { ...order, status: nextStatus, refundedTotal, timeline: [...(order.timeline || []), { status: nextStatus, at: now, actorId: opts.actorId || "", actorRole: opts.actorRole || "SYSTEM", note: `Refund of ${formatAmount(refund.amount)} completed (${refund.provider || "manual settlement"})` }] };
   await dbPut("orders", order.id, updated);
   await reverseCommissionsForRefund(order, Number(refund.amount || 0));
+  try { const { reverseEarnForRefund } = await import("./loyalty"); const { getSettings } = await import("./data"); await reverseEarnForRefund(order, Number(refund.amount || 0), await getSettings()); } catch { /* loyalty reversal never blocks refund completion */ }
   if (refund.restock) await reverseInventoryForRefund(order, refund, opts.actorId);
   await audit(opts.actorId || null, opts.actorRole, "refund.completed", "refund", refund.id, { orderId: order.id, amount: refund.amount });
   return { refund: completed, order: updated };
