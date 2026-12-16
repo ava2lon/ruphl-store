@@ -6,7 +6,7 @@ A complete Apple Store–style ecommerce marketplace built with Next.js 16 (App 
 
 **Storefront (Apple Store–style experience)**
 - Sticky translucent navigation: RUPHL, Store, Categories (mega-menu), New Arrivals, Featured, Deals, animated search with live suggestions, account, and shopping bag with live count. Mobile menu included.
-- Homepage: large promotional hero, four promotional tiles, “The latest” product rail, category collections, featured product grid, trust/help section, Apple-style footer with footnotes.
+- Homepage: large promotional hero, four promotional tiles, "The latest" product rail, category collections, featured product grid, trust/help section, Apple-style footer with footnotes.
 - Catalogue (`/store`): category, brand, max-price, in-stock and text search filters, 5 sort orders, pagination, responsive product cards (image, rating, colours, discount, monthly-price estimate, Add to Bag, wishlist).
 - Product pages (`/store/[slug]`): image gallery, colour swatches and configuration options that update price/stock/SKU, quantity selector, Add to Bag / Buy Now, delivery & returns info, tech specs, reviews (read + write), related products, Product JSON-LD.
 - Bag drawer + full bag page, wishlist, loading skeletons, `prefers-reduced-motion` support, SEO metadata, `sitemap.xml` / `robots.txt`.
@@ -16,6 +16,13 @@ A complete Apple Store–style ecommerce marketplace built with Next.js 16 (App 
 **Sellers** — seller registration creates a `PENDING` store; approved sellers get a dashboard (gross sales, commission, payout estimate, orders, top sellers, low-stock alerts), product create/edit (image URLs or uploads ≤2MB, variants with stock & price modifiers, specs) submitted for admin review, order fulfilment (status + tracking, data-isolated to their own items), and store-profile editing.
 
 **Admin** — dashboard with marketplace analytics; approve/reject sellers; product moderation (status/delete); order management; user role management; category create/show/hide; commission % configuration.
+
+**Legal pages (Phase 6)** — production-ready policy pages with Apple-style design:
+- `/privacy` — Privacy Policy (NDPA-compliant): data collection, user rights, security, international transfers, children's privacy, contact.
+- `/terms` — Terms of Use: marketplace model, purchase terms, seller obligations, prohibited conduct, IP, limitation of liability, governing law (Nigeria), arbitration.
+- `/shipping` — Shipping Policy: Nigeria nationwide coverage, methods/timelines (Standard/Express/Same-Day/Pickup), multi-vendor order handling, tracking, restrictions, seller obligations.
+- `/refund` — Refund & Returns Policy: 7-day return window, non-returnable items, process (initiation → approval → label → inspection → refund), partial refunds, order/seller cancellations, disputes, loyalty/coupon handling, commission reversal.
+- All legal pages are included in `sitemap.xml`, linked in footer, and return 200 on production.
 
 **Cart & checkout** — prices and stock are always re-validated and re-priced server-side from the database; orders are created as `PENDING_PAYMENT` and stock is decremented only after payment verification.
 
@@ -36,7 +43,7 @@ A complete Apple Store–style ecommerce marketplace built with Next.js 16 (App 
 | Role | Email | Password |
 |---|---|---|
 | Buyer | `buyer@ruphl.store` | `Buyer123!` |
-| Seller (approved, “Nova Supply”) | `seller@ruphl.store` | `Seller123!` |
+| Seller (approved, "Nova Supply") | `seller@ruphl.store` | `Seller123!` |
 | Seller (pending application) | `pending@ruphl.store` | `Seller123!` |
 | Admin | `admin@ruphl.store` | `Admin123!` |
 
@@ -68,7 +75,7 @@ npm run start       # serve the production build
 npm run smoke       # end-to-end smoke test against the running server (SMOKE_BASE env)
 ```
 
-Smoke coverage: homepage/catalogue/detail rendering, bad & good logins (buyer/seller/admin), server-side cart pricing, order creation in `PENDING_PAYMENT`, payment-init behaviour with/without provider keys, seller overview, admin overview. Phase 3 adds: email verification, password reset (single-use tokens), multi-seller sub-orders, coupons, inventory movements, image-upload validation, webhook signature rejection, and login rate limiting. Phase 4 adds: per-line commission snapshots (incl. category rules), order idempotency keys, strict fulfillment state-machine rejection, payout bank encryption + insufficient-balance rejection, seller notifications, admin finance dashboard and payment reconciliation . Phase 5 adds: scored search + popular searches, recommendations (trending/for-you/recent), review moderation + seller responses + duplicate/vote rules, wishlist price-drop alerts with guest sync, category/per-user/seller-scoped promotions, loyalty grant + redemption ledger, support tickets, seller promotions/CSV export/analytics, and admin funnel analytics — 89 assertions in total.
+Smoke coverage: homepage/catalogue/detail rendering, bad & good logins (buyer/seller/admin), server-side cart pricing, order creation in `PENDING_PAYMENT`, payment-init behaviour with/without provider keys, seller overview, admin overview. Phase 3 adds: email verification, password reset (single-use tokens), multi-seller sub-orders, coupons, inventory movements, image-upload validation, webhook signature rejection, and login rate limiting. Phase 4 adds: per-line commission snapshots (incl. category rules), order idempotency keys, strict fulfillment state-machine rejection, payout bank encryption + insufficient-balance rejection, seller notifications, admin finance dashboard and payment reconciliation. Phase 5 adds: scored search + popular searches, recommendations (trending/for-you/recent), review moderation + seller responses + duplicate/vote rules, wishlist price-drop alerts with guest sync, category/per-user/seller-scoped promotions, loyalty grant + redemption ledger, support tickets, seller promotions/CSV export/analytics, and admin funnel analytics — **89 assertions in total**.
 
 ## Deploy to Vercel
 
@@ -79,9 +86,20 @@ Smoke coverage: homepage/catalogue/detail rendering, bad & good logins (buyer/se
 5. In Paystack/Flutterwave dashboards, point webhooks at `https://<your-domain>/api/payments/paystack/webhook` (and `.../flutterwave/webhook`), and set success/redirect URLs to `/checkout/success`.
 6. Rotate seeded demo passwords (or set `SEED_DEMO=false` and create your admin via the database/`/api`).
 
+## Production status
+
+- **Live URL**: https://ruphl-store.vercel.app
+- **Build**: ✅ Passes (0 TypeScript errors, 0 ESLint errors)
+- **Deploy**: ✅ Vercel auto-deploy on push to `main`
+- **Legal pages**: ✅ All 4 live (Privacy, Terms, Shipping, Refund) — included in sitemap, linked in footer
+- **Robots.txt**: ✅ Allows legal pages, disallows `/account`, `/seller`, `/admin`, `/checkout`, `/api/`
+
 ## Outstanding / production notes
 
 - Image uploads are stored as data URLs (≤2MB) in the product record — fine for launch; move to object storage (S3/R2/Supabase Storage) for scale.
 - Product images use plain `<img loading="lazy">` with Unsplash width parameters (dynamic seller/catalogue URLs); switching catalogue imagery to `next/image` with `remotePatterns` is a drop-in optimisation once all sources are trusted.
 - Email (order confirmations/tracking) is not wired — order events are surfaced in-account; add Resend/SMTP using the order timeline events.
 - Multi-seller orders share one order status (seller fulfilment updates the shared order); per-seller sub-orders are a natural next step.
+- Relational DB migrations written but not executed (requires `DATABASE_URL`); app runs on JSONB `ruphl_records` table auto-created on first use.
+- Rate limiter is in-memory per-instance; needs Redis/Upstash for multi-instance deployments.
+- Payout transfers require `PAYSTACK_TRANSFER_ENABLED` and manual admin approval.
