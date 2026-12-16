@@ -68,7 +68,7 @@ npm run start       # serve the production build
 npm run smoke       # end-to-end smoke test against the running server (SMOKE_BASE env)
 ```
 
-Smoke coverage: homepage/catalogue/detail rendering, bad & good logins (buyer/seller/admin), server-side cart pricing, order creation in `PENDING_PAYMENT`, payment-init behaviour with/without provider keys, seller overview, admin overview. Phase 3 adds: email verification, password reset (single-use tokens), multi-seller sub-orders, coupons, inventory movements, image-upload validation, webhook signature rejection, and login rate limiting — 39 assertions in total.
+Smoke coverage: homepage/catalogue/detail rendering, bad & good logins (buyer/seller/admin), server-side cart pricing, order creation in `PENDING_PAYMENT`, payment-init behaviour with/without provider keys, seller overview, admin overview. Phase 3 adds: email verification, password reset (single-use tokens), multi-seller sub-orders, coupons, inventory movements, image-upload validation, webhook signature rejection, and login rate limiting. Phase 4 adds: per-line commission snapshots (incl. category rules), order idempotency keys, strict fulfillment state-machine rejection, payout bank encryption + insufficient-balance rejection, seller notifications, admin finance dashboard and payment reconciliation — 53 assertions in total.
 
 ## Deploy to Vercel
 

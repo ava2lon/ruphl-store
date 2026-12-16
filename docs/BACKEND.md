@@ -181,3 +181,73 @@ See `.env.example`.
    documented dev/single-instance trade-offs (use Redis + `DATABASE_URL`
    in production). Stateless HMAC sessions cannot be revoked server-side
    before expiry (password reset does not kill other sessions).
+
+## 14. Phase 4 — Payments & order fulfillment
+
+### Payments (Paystack primary, Flutterwave alternative)
+- Initialization, server-side verification, HMAC/verif-hash webhook signature
+  checks, amount+currency validation, and idempotent webhook processing via a
+  `webhook_events` ledger. Orders are marked paid only from provider
+  verification/webhook (status `PROCESSING` = paid, Phase 3 compatibility).
+  `charge.failed`/`charge.abandoned` events record a failed payment and notify
+  the buyer; they never change order state.
+- Refunds are provider-initiated: admin approves a requested refund →
+  provider refund API (`paystackRefund`/`flutterwaveRefund`) → order completes
+  only on `refund.success` webhook or an explicit admin completion check.
+  Commission reversals (proportional) and inventory restoration happen in
+  `finalizeRefund` (`lib/finance.ts`).
+- **Status:** implemented and unit/smoke-tested for signature, amount and
+  idempotency paths. NOT live-verified — no provider credentials exist in the
+  dev environment; without keys the checkout honestly saves orders as
+  pending-payment (503 from initialize), never a fake success.
+
+### Multi-vendor orders & commissions
+- One checkout creates a parent order plus per-seller suborders
+  (`buildSuborders`), each with per-line commission snapshots
+  (`commissionLines[]`: rule type/value, source, amount) and seller payout.
+- Commission resolution: seller override → category rule → default; rules are
+  percent or fixed-per-unit, configurable via admin `set-commission-rules`
+  (also `settings.commissionPercent` for the default). Snapshots are stored on
+  the order, so historical payouts never change when rates change.
+- Commission records are written idempotently on payment
+  (`recordCommissionsForOrder`) and reversed proportionally on refunds.
+
+### Seller payouts
+- Sellers save an encrypted payout bank profile (AES-256-GCM, key derived from
+  `AUTH_SECRET`; only last-4 ever returned), optionally name-verified via
+  Paystack resolve-account when keys exist.
+- Balances are computed server-side (`sellerBalances`): pending = paid but not
+  delivered (net of commission); available = delivered net − payouts reserved
+  (requested/approved/transfer_initiated) − paid out.
+- Flow: seller requests (idempotency-key protected, amount ≤ available) →
+  admin approves/rejects → admin initiates a Paystack transfer (only with
+  `PAYSTACK_TRANSFER_ENABLED=1` + valid key) or settles manually → admin marks
+  paid with the bank reference. **No automatic payouts.**
+
+### Shipping
+- Settings-driven fees (`settings.shipping`: standard/express/pickup fees,
+  free-above threshold, optional per-state overrides) via `lib/shipping.ts`,
+  Nigerian state list (36 + FCT), business-day delivery estimates stored on
+  the order as `shippingBreakdown`. Shipments are fulfillment records with
+  tracking/carrier; no external carrier API is integrated (no credentials) —
+  the settings + shipment-record shape is the integration seam for
+  Shipbubble-style providers.
+
+### Order state machine, refunds, notifications, finance
+- Strict validated transitions (single-step forward, cancellable only before
+  dispatch), seller moves only their suborder, parent mirrors when all
+  suborders agree. Full history with actor id/role. Buyer actions:
+  request-refund, confirm-delivery.
+- Notifications are persisted records (in-app + email when Resend is set)
+  for payment, order, assignment, dispatch, delivery, refund and payout
+  events; `POST /api/notifications/process` (admin or `CRON_SECRET` bearer)
+  retries queued mail.
+- Admin Finance tab + `GET /api/admin/finance?from&to`: GMV, successful
+  payments, net platform revenue, seller payables, pending payouts, refund
+  totals, payment failures, recent transactions. `reconcile-payments`
+  re-verifies pending provider transactions server-side.
+- Relational migration `db/migrations/002_payments_fulfillment.sql` covers
+  refund/payout/notification tables, commission reversal columns, order
+  idempotency indexes and RLS. **Not executed live** (no hosted DB
+  credentials in the dev environment); run `npm run db:migrate` with
+  `DATABASE_URL` set.
