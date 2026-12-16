@@ -65,6 +65,65 @@ const overStock = await req("/api/cart", { method: "POST", body: JSON.stringify(
 assert(overStock.status === 409, "cart rejects quantity over stock");
 const pendingSeller = await (async () => { jar = ""; await req("/api/auth/login", { method: "POST", body: JSON.stringify({ email: "pending@ruphl.store", password: "Seller123!" }) }); return req("/api/seller/overview"); })();
 assert(pendingSeller.json.seller?.status === "PENDING", "pending seller flagged correctly");
+
+// --- Phase 3: auth recovery/verification, coupons, multi-seller sub-orders,
+//     inventory movements, uploads, webhook signature, rate limiting ---
+jar = "";
+const p3email = `p3-${Date.now()}@ruphl.store`;
+const reg3 = await req("/api/auth/register", { method: "POST", body: JSON.stringify({ name: "Phase Three", email: p3email, password: "Test1234!" }) });
+assert(reg3.status === 201 && reg3.json.devVerificationToken, "register issues email verification token (dev)");
+const ver = await req("/api/auth/verify-email", { method: "POST", body: JSON.stringify({ token: reg3.json.devVerificationToken }) });
+assert(ver.status === 200, "email verification succeeds");
+const me3 = await req("/api/auth/me"); assert(me3.json.user?.emailVerified === true, "profile shows verified email");
+const forgot = await req("/api/auth/forgot-password", { method: "POST", body: JSON.stringify({ email: p3email }) });
+assert(forgot.status === 200 && forgot.json.devResetToken, "forgot-password issues reset token (dev)");
+const reset = await req("/api/auth/reset-password", { method: "POST", body: JSON.stringify({ token: forgot.json.devResetToken, password: "NewTest123!" }) });
+assert(reset.status === 200, "password reset succeeds");
+const reuse = await req("/api/auth/reset-password", { method: "POST", body: JSON.stringify({ token: forgot.json.devResetToken, password: "Reuse12345!" }) });
+assert(reuse.status === 400, "reset token is single-use");
+jar = "";
+const relogin = await req("/api/auth/login", { method: "POST", body: JSON.stringify({ email: p3email, password: "NewTest123!" }) });
+assert(relogin.status === 200, "login with reset password works");
+jar = "";
+await req("/api/auth/login", { method: "POST", body: JSON.stringify({ email: "buyer@ruphl.store", password: "Buyer123!" }) });
+const catalogue = await req("/api/products?limit=200");
+const bySeller = {};
+for (const pr of catalogue.json.products || []) { const v = (pr.variants || []).find(x => x.stock > 0); if (v && !bySeller[pr.sellerId]) bySeller[pr.sellerId] = { pr, v }; }
+const picks = Object.values(bySeller).slice(0, 2);
+assert(picks.length >= 2, "catalogue has products from multiple sellers");
+for (const { pr, v } of picks) await req("/api/cart", { method: "POST", body: JSON.stringify({ productId: pr.id, variantId: v.id, qty: 1 }) });
+const multi = await req("/api/orders", { method: "POST", body: JSON.stringify({ address: { fullName: "Phase Three", phone: "+2348000000000", line1: "2 Test Street", city: "Lagos", state: "Lagos", country: "Nigeria" }, email: "buyer@ruphl.store", shippingMethod: "standard", provider: "paystack" }) });
+assert(multi.status === 201 && (multi.json.order?.suborders || []).length >= 2, "multi-seller order creates seller sub-orders");
+jar = "";
+await req("/api/auth/login", { method: "POST", body: JSON.stringify({ email: "admin@ruphl.store", password: "Admin123!" }) });
+const cpn = await req("/api/admin", { method: "POST", body: JSON.stringify({ action: "create-coupon", code: "P3SAVE10", type: "percent", value: 10 }) });
+assert(cpn.status === 201, "admin creates coupon");
+jar = "";
+await req("/api/auth/login", { method: "POST", body: JSON.stringify({ email: "buyer@ruphl.store", password: "Buyer123!" }) });
+await req("/api/cart", { method: "POST", body: JSON.stringify({ productId: picks[0].pr.id, variantId: picks[0].v.id, qty: 1 }) });
+const discounted = await req("/api/orders", { method: "POST", body: JSON.stringify({ address: { fullName: "Phase Three", phone: "+2348000000000", line1: "2 Test Street", city: "Lagos", state: "Lagos", country: "Nigeria" }, email: "buyer@ruphl.store", shippingMethod: "standard", provider: "paystack", couponCode: "P3SAVE10" }) });
+assert(discounted.status === 201 && discounted.json.order?.discount > 0 && discounted.json.order?.total < discounted.json.order?.subtotal + discounted.json.order?.shipping, "coupon discount applied server-side");
+jar = "";
+await req("/api/auth/login", { method: "POST", body: JSON.stringify({ email: "seller@ruphl.store", password: "Seller123!" }) });
+const upload = await req("/api/uploads", { method: "POST", body: JSON.stringify({ name: "t.png", mime: "image/png", dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=" }) });
+assert(upload.status === 200 && String(upload.json.url || "").startsWith("data:image/png"), "image upload validated and stored (inline fallback)");
+const badUpload = await req("/api/uploads", { method: "POST", body: JSON.stringify({ name: "t.txt", mime: "text/plain", dataUrl: "data:text/plain;base64,aGVsbG8=" }) });
+assert(badUpload.status === 400, "non-image upload rejected");
+const widgetNow = await req(`/api/products/${created.json.product.id}`);
+const wv = widgetNow.json.product.variants.map(v => ({ ...v, stock: v.id === widgetNow.json.product.variants[0].id ? v.stock + 3 : v.stock }));
+const patchW = await req(`/api/products/${created.json.product.id}`, { method: "PATCH", body: JSON.stringify({ variants: wv }) });
+assert(patchW.status === 200, "seller restocks variant");
+const overview3 = await req("/api/seller/overview");
+assert((overview3.json.movements || []).some(m => m.reason === "STOCK_ADJUSTED" && m.productId === created.json.product.id), "inventory movement recorded for restock");
+jar = "";
+const badHook = await fetch(BASE + "/api/payments/paystack/webhook", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event: "charge.success", data: { reference: "nope", amount: 1 } }) });
+assert(badHook.status === 401, "paystack webhook rejects bad signature");
+jar = "";
+let saw429 = false;
+for (let i = 0; i < 25; i++) { const r = await req("/api/auth/login", { method: "POST", body: JSON.stringify({ email: "buyer@ruphl.store", password: "wrong" }) }); if (r.status === 429) saw429 = true; }
+assert(saw429, "login rate limiting kicks in (429)");
+console.log("Phase 3 smoke finished.");
+
 console.log("Extended smoke finished.");
 
 console.log("Smoke test finished.");

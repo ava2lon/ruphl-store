@@ -25,7 +25,7 @@ A complete Apple Store–style ecommerce marketplace built with Next.js 16 (App 
 
 - `lib/db.ts` — storage layer with two interchangeable backends behind one API (`dbAll/dbGet/dbPut/dbDelete`):
   - **Production:** PostgreSQL via `pg` when `DATABASE_URL` is set. Entities are stored as JSONB documents in `ruphl_records(collection, id, data, updated_at)` (see `db/schema.sql`; the table is also auto-created on first use).
-  - **Local development:** a server-side JSON file (`data/store.json`, git-ignored; `/tmp/ruphl-store.json` on Vercel). This is a dev fallback only — set `DATABASE_URL` in production.
+  - **Local development:** a server-side JSON file (`data/store.json`, git-ignored; `/tmp/ruphl-store.json` on Vercel). This is a dev fallback only — set `DATABASE_URL` in production. The normalized relational schema (users, sellers, catalogue, inventory ledger, orders/sub-orders, payments, coupons, audit) lives in `db/migrations/001_relational_schema.sql` and applies with `npm run db:migrate`; see `docs/BACKEND.md`.
 - `lib/data.ts` — seeding (idempotent) and domain queries (catalogue filtering/sorting, cart pricing, rating aggregation, payment-completion stock decrement).
 - `lib/seed.ts` — 18-product catalogue, 8 categories, demo sellers/users and sample reviews.
 - `lib/auth.ts` — password hashing, signed tokens, session/guest cookies. `lib/payments.ts` — provider clients (server-only). `lib/pricing.ts` — NGN formatting and shipping rules (free standard delivery ≥ ₦100,000).
@@ -68,14 +68,14 @@ npm run start       # serve the production build
 npm run smoke       # end-to-end smoke test against the running server (SMOKE_BASE env)
 ```
 
-Smoke coverage: homepage/catalogue/detail rendering, bad & good logins (buyer/seller/admin), server-side cart pricing, order creation in `PENDING_PAYMENT`, payment-init behaviour with/without provider keys, seller overview, admin overview.
+Smoke coverage: homepage/catalogue/detail rendering, bad & good logins (buyer/seller/admin), server-side cart pricing, order creation in `PENDING_PAYMENT`, payment-init behaviour with/without provider keys, seller overview, admin overview. Phase 3 adds: email verification, password reset (single-use tokens), multi-seller sub-orders, coupons, inventory movements, image-upload validation, webhook signature rejection, and login rate limiting — 39 assertions in total.
 
 ## Deploy to Vercel
 
 1. Push the repo to GitHub and import it in Vercel (framework preset: Next.js — `vercel.json` is included and pins `npm ci` / `npm run build` explicitly).
 2. Set **Root Directory** to the repository root (`./`) in Vercel → Settings → General — this is where `package.json`, `vercel.json`, and the `app/` directory live. If a deployment fails with "Couldn't find any pages or app directory", the Root Directory is pointing at the wrong folder; set it back to `./` and redeploy.
-3. Create a Postgres database (Neon/Supabase/Vercel Postgres) and set `DATABASE_URL`; optionally run `db/schema.sql` (the app also creates the table on first use).
-4. Set `AUTH_SECRET`, `PAYSTACK_SECRET_KEY` and/or `FLUTTERWAVE_SECRET_KEY` (+ `FLUTTERWAVE_WEBHOOK_SECRET` if using Flutterwave webhooks) in Vercel → Settings → Environment Variables.
+3. Create a Postgres database (Neon/Supabase/Vercel Postgres) and set `DATABASE_URL`; optionally run `npm run db:migrate` to apply the relational schema (the app also creates its runtime table on first use).
+4. Set `AUTH_SECRET`, `PAYSTACK_SECRET_KEY` and/or `FLUTTERWAVE_SECRET_KEY` (+ `FLUTTERWAVE_WEBHOOK_SECRET` if using Flutterwave webhooks) in Vercel → Settings → Environment Variables. Optional: `SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY` for image storage and `RESEND_API_KEY` for reset/verification email (see `.env.example` and `docs/BACKEND.md`).
 5. In Paystack/Flutterwave dashboards, point webhooks at `https://<your-domain>/api/payments/paystack/webhook` (and `.../flutterwave/webhook`), and set success/redirect URLs to `/checkout/success`.
 6. Rotate seeded demo passwords (or set `SEED_DEMO=false` and create your admin via the database/`/api`).
 
