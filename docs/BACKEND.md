@@ -251,3 +251,83 @@ See `.env.example`.
   idempotency indexes and RLS. **Not executed live** (no hosted DB
   credentials in the dev environment); run `npm run db:migrate` with
   `DATABASE_URL` set.
+
+## 15. Phase 5 — Discovery, promotions, loyalty, support, analytics
+
+### Discovery (`lib/discovery.ts`)
+- Scored/tokenized search over name, brand, category, tagline and description
+  (`/api/search/suggest` returns products + matching categories/brands +
+  popular searches; `/api/products?q=` behaviour unchanged).
+- Privacy-conscious event ledger (`events` collection: product_view, search,
+  add_to_cart, checkout_start, purchase — user id + product/query only, no IP
+  or fingerprinting beyond the session user). Drives popular searches,
+  trending and best-seller rails, recently-viewed and personalized
+  recommendations (`/api/recommendations?kind=foryou|trending|best-sellers|recent|related`).
+- Curated collections (`collections` collection, seeded: New Arrivals, Best
+  Sellers, Trending Now, Premium Picks, Exclusive Deals, Under ₦200k) resolved
+  by rule (filter/trending/best-sellers/manual) via `/api/collections` and
+  `/api/collections/[slug]`, rendered as homepage rails; admins manage them
+  from Admin → Settings without code changes.
+
+### Reviews (`/api/reviews`)
+- One review per user per product (409 on duplicate). Verified-purchase
+  reviews (paid order containing the product) publish immediately; others
+  are held as `pending` for admin moderation. Up to 4 images (URL or validated
+  upload), helpful-vote toggling (own-review votes rejected), reporting,
+  and seller responses (own products only). Ratings/homepage enrichment only
+  counts non-hidden, non-pending reviews.
+
+### Wishlist alerts & guest sync
+- Saves snapshot price/stock (`user.wishlistMeta`). Product edits check
+  watchers (`checkWishlistAlerts`): price drops and back-in-stock fire
+  `price_drop`/`back_in_stock` notifications (snapshot updated after alerting
+  to prevent spam). Guests keep a localStorage wishlist in the store context
+  that merges into the account on sign-in (`POST /api/wishlist {syncProductIds}`).
+
+### Promotions & coupons
+- `couponDiscount(code, subtotal, {items, userId})` now enforces server-side:
+  category/product/seller scoping (discount on eligible lines only),
+  min-order, max-discount cap, expiry, global usage limit, per-user limit and
+  first-order-only. Sellers create store-scoped promotions
+  (`/api/seller/promotions`); admins extend via `create-coupon` fields
+  (scopeCategory, scopeSellerId, scopeProductIds, minOrder, firstOrderOnly,
+  perUserLimit, campaign). One coupon per order (no stacking with another code).
+
+### Loyalty & referrals (`lib/loyalty.ts`, `loyalty_txns` ledger)
+- Append-only auditable ledger; balances derived FIFO with lot expiry
+  (default: 10 pts per ₦1,000 of merchandise on verified payment, 1 pt = ₦1,
+  365-day expiry, tiers Bronze/Silver/Gold by lifetime earned — all in
+  `settings.loyalty`). Earn is idempotent per order (`earn:<orderId>`);
+  checkout redemption validates balance server-side and deducts at order
+  creation (`pointsToRedeem` → `pointsDiscount`), refunded on cancellation and
+  proportionally reversed on refunds. Referral bonus pays once when the
+  referee completes their first verified-paid order; self-referrals are
+  ignored at registration. Admins can adjust balances (`adjust-loyalty`,
+  audited). Profile/history at `GET /api/loyalty`.
+
+### Notifications & preferences
+- New types: price_drop, back_in_stock, promo, loyalty_update, ticket_update,
+  review_update. Per-user prefs (`marketing`, `priceAlerts`, `backInStock`,
+  `emailMarketing`) enforced inside `notify()`; marketing emails carry a
+  signed unsubscribe link (`/api/notifications/unsubscribe`) that opts the
+  user out. Preferences UI lives in Account → Notifications. Essential
+  transactional mail is never gated by marketing prefs.
+
+### Support (`support_tickets`)
+- Buyers/sellers open order-linked tickets (`POST /api/support`), reply in
+  thread (`PATCH reply`), admins respond/resolve (Admin overview + API).
+  Visibility is server-enforced: buyer sees own, seller sees tickets on orders
+  containing their items, admin sees all.
+
+### Seller growth & analytics
+- Seller overview gains views/add-to-cart/conversion per product, review
+  insights (avg, pending count, recent + respond), out-of-stock alerts,
+  own promotions, and CSV exports (`GET /api/seller/export?kind=orders|products`,
+  own data only). Store banner/logo URLs are accepted in the store-profile
+  PATCH (validated https or small image data URL).
+- Admin analytics (`GET /api/admin/analytics?from&to`): view→cart→checkout→
+  purchase funnel, AOV, repeat-purchase rate, 30-day retention (matured
+  buyers), per-coupon promotion performance, top searches/products.
+- Relational parity: `db/migrations/003_phase5_growth.sql` (loyalty_txns,
+  support_tickets, events, collections + review/coupon/user columns + RLS).
+  Not executed live — no hosted DB credentials in the dev environment.
