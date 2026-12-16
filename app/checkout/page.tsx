@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Lock, CreditCard, Truck, Store as StoreIcon, Zap } from "lucide-react";
@@ -10,6 +10,7 @@ export default function CheckoutPage() {
   const { cart, subtotal, user, refresh, showToast } = useStore(); const router = useRouter();
   const [addr, setAddr] = useState({ fullName: "", email: "", phone: "", line1: "", line2: "", city: "", state: "", country: "Nigeria" });
   const [method, setMethod] = useState("standard"); const [provider, setProvider] = useState("paystack"); const [coupon, setCoupon] = useState("");
+  const [points, setPoints] = useState(""); const [pointsBal, setPointsBal] = useState(0);
   const [error, setError] = useState(""); const [busy, setBusy] = useState(false); const [note, setNote] = useState("");
   const [syncedFor, setSyncedFor] = useState("");
   const [idempotencyKey] = useState(() => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `ck_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`));
@@ -18,11 +19,13 @@ export default function CheckoutPage() {
     setAddr(a => ({ ...a, fullName: user.address?.fullName || user.name || a.fullName, email: user.email || a.email, phone: user.address?.phone || user.phone || "", line1: user.address?.line1 || "", line2: user.address?.line2 || "", city: user.address?.city || "", state: user.address?.state || "", country: user.address?.country || "Nigeria" }));
   }
   const shipping = useMemo(() => shippingFor(subtotal, method), [subtotal, method]);
+  useEffect(() => { if (user) fetch("/api/loyalty").then(r => r.json()).then(j => setPointsBal(j.loyalty?.points || 0)).catch(() => {}); }, [user?.id]); // eslint-disable-line
+  const pointsValue = Math.min(subtotal, Math.max(0, Math.round(Number(points) || 0)));
   const set = (k: string) => (e: any) => setAddr({ ...addr, [k]: e.target.value });
   if (!cart.length && !busy && !note) return <main className="wrap"><div className="empty-state"><h2>Your bag is empty.</h2><p className="muted">Add something you love first.</p><Link href="/store" className="btn" style={{ marginTop: 14 }}>Continue shopping</Link></div></main>;
   async function placeOrder(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError(""); setNote("");
-    const r = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address: addr, email: addr.email, shippingMethod: method, provider, couponCode: coupon.trim() || undefined, idempotencyKey }) });
+    const r = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address: addr, email: addr.email, shippingMethod: method, provider, couponCode: coupon.trim() || undefined, idempotencyKey, pointsToRedeem: Math.max(0, Math.round(Number(points) || 0)) || undefined }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { setBusy(false); setError(j.error || "Could not create your order."); return; }
     const orderId = j.order.id;
@@ -74,8 +77,10 @@ export default function CheckoutPage() {
             <div className="row-between" style={{ padding: "8px 0" }}><span className="muted">Subtotal</span><span>{formatNGN(subtotal)}</span></div>
             <div className="row-between" style={{ padding: "8px 0" }}><span className="muted">Delivery</span><span>{shipping === 0 ? "Free" : formatNGN(shipping)}</span></div>
             <div className="field-block" style={{ marginTop: 10 }}><label htmlFor="coupon">Coupon code <span className="hint">(optional — validated when your order is placed)</span></label><input id="coupon" className="input" value={coupon} onChange={e => setCoupon(e.target.value)} placeholder="e.g. WELCOME10" autoComplete="off" /></div>
-            <div className="row-between" style={{ padding: "12px 0", borderTop: "1px solid var(--line)" }}><b>Total</b><b>{formatNGN(subtotal + shipping)}</b></div>
-            <button className="btn" style={{ width: "100%", padding: "15px 22px", fontSize: 16 }} disabled={busy}>{busy ? "Processing…" : `Pay ${formatNGN(subtotal + shipping)}`}</button>
+            {user && <div className="field-block" style={{ marginTop: 10 }}><label htmlFor="points">Reward points <span className="hint">(balance: {pointsBal} pts = {formatNGN(pointsBal)} — applied when your order is placed)</span></label><input id="points" className="input" type="number" min="0" max={pointsBal} value={points} onChange={e => setPoints(e.target.value)} placeholder="0" /></div>}
+            {pointsValue > 0 && <div className="row-between" style={{ padding: "8px 0" }}><span className="muted">Points</span><span>−{formatNGN(pointsValue)}</span></div>}
+            <div className="row-between" style={{ padding: "12px 0", borderTop: "1px solid var(--line)" }}><b>Total</b><b>{formatNGN(Math.max(0, subtotal - pointsValue) + shipping)}</b></div>
+            <button className="btn" style={{ width: "100%", padding: "15px 22px", fontSize: 16 }} disabled={busy}>{busy ? "Processing…" : `Pay ${formatNGN(Math.max(0, subtotal - pointsValue) + shipping)}`}</button>
             <p className="tiny muted" style={{ marginTop: 12, lineHeight: 1.6 }}>By placing this order you agree to RUPHL’s terms. If the payment provider is not yet configured on this deployment, your order will be saved as <b>pending payment</b> — no charge is made.</p>
           </aside>
         </div>

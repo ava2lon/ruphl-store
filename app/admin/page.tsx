@@ -11,6 +11,8 @@ export default function AdminPage() {
   const [data, setData] = useState<any>(null); const [error, setError] = useState(""); const [tab, setTab] = useState<Tab>("overview");
   const [commission, setCommission] = useState("10"); const [catForm, setCatForm] = useState({ name: "", tagline: "" });
   const [fin, setFin] = useState<any>(null); const [finFrom, setFinFrom] = useState(""); const [finTo, setFinTo] = useState("");
+  const [analytics, setAnalytics] = useState<any>(null);
+  const [colForm, setColForm] = useState({ title: "", slug: "", description: "", kind: "filter", category: "", maxPrice: "" });
   const [catComm, setCatComm] = useState({ category: "", percent: "" });
   const load = useCallback(async () => {
     const r = await fetch("/api/admin"); const j = await r.json().catch(() => ({}));
@@ -33,6 +35,7 @@ export default function AdminPage() {
     const r = await fetch(`/api/admin/finance?${qs}`); const j = await r.json().catch(() => ({}));
     if (!r.ok) { showToast(j.error || "Could not load finance"); return; }
     setFin(j);
+    const ar = await fetch(`/api/admin/analytics?${qs}`); const aj = await ar.json().catch(() => ({})); if (ar.ok) setAnalytics(aj);
   }
   useEffect(() => { if (tab === "finance" && !fin) loadFinance(); }, [tab]); // eslint-disable-line
   if (!user) return <main className="wrap"><div className="empty-state"><SettingsIcon size={40} color="#86868b" /><h2>Admin sign-in required.</h2><Link href="/auth/login?next=/admin" className="btn" style={{ marginTop: 14 }}>Sign in</Link></div></main>;
@@ -61,6 +64,14 @@ export default function AdminPage() {
           <div className="panel"><h3 style={{ marginTop: 0 }}>Needs attention</h3>
             <p className="small">{st.pendingSellers} seller application{st.pendingSellers === 1 ? "" : "s"} · {st.pendingProducts} product listing{st.pendingProducts === 1 ? "" : "s"} awaiting review · {st.reviews} reviews total</p>
             <div style={{ display: "flex", gap: 8, marginTop: 12 }}><button className="btn btn-sm" onClick={() => setTab("sellers")}>Review sellers</button><button className="btn btn-outline btn-sm" onClick={() => setTab("products")}>Moderate products</button></div></div>
+          <div className="panel"><h3 style={{ marginTop: 0 }}>Review moderation</h3>
+            {data.reviews.filter((r: any) => r.status === "pending" || r.status === "reported").length === 0 ? <p className="muted small">No reviews awaiting moderation.</p> : data.reviews.filter((r: any) => r.status === "pending" || r.status === "reported").slice(0, 10).map((r: any) => (
+              <div key={r.id} className="row-between small" style={{ padding: "8px 0", borderBottom: "1px solid var(--line-soft)" }}><span><b>{r.name}</b> · {r.rating}★ <span className="muted">{r.comment?.slice(0, 100)}</span> <span className="pill orange">{r.status}</span></span><span style={{ display: "flex", gap: 6 }}><button className="btn btn-sm" onClick={() => act({ action: "moderate-review", id: r.id, status: "visible" }, "Review published")}>Publish</button><button className="btn btn-ghost btn-sm" style={{ color: "var(--red)" }} onClick={() => act({ action: "moderate-review", id: r.id, status: "hidden" }, "Review hidden")}>Hide</button></span></div>
+            ))}</div>
+          <div className="panel"><h3 style={{ marginTop: 0 }}>Support tickets</h3>
+            {(data.tickets || []).length === 0 ? <p className="muted small">No support tickets yet.</p> : data.tickets.slice(0, 8).map((t: any) => (
+              <div key={t.id} className="row-between small" style={{ padding: "8px 0", borderBottom: "1px solid var(--line-soft)" }}><span><b>{t.subject}</b> <span className="muted">· {t.category} · {t.status.replaceAll("_", " ")}</span><span className="tiny muted" style={{ display: "block" }}>{(t.messages?.[t.messages.length - 1]?.body || "").slice(0, 140)}</span></span><span style={{ display: "flex", gap: 6 }}><button className="btn btn-outline btn-sm" onClick={async () => { const body = prompt("Reply to customer:"); if (body) act({ action: "reply-ticket", id: t.id, body }, "Reply sent"); }}>Reply</button>{t.status !== "resolved" && <button className="btn btn-sm" onClick={() => act({ action: "set-ticket-status", id: t.id, status: "resolved" }, "Ticket resolved")}>Resolve</button>}</span></div>
+            ))}</div>
         </>}
         {tab === "sellers" && <>
           <h1 style={{ fontSize: 28, marginTop: 0 }}>Seller applications &amp; stores</h1>
@@ -119,6 +130,17 @@ export default function AdminPage() {
             <div className="stat"><span className="label">Seller payables (available)</span><div className="value">{formatNGN(fin.sellerPayables || 0)}</div><div className="sub">Pending fulfilment {formatNGN(fin.pendingSellerBalances || 0)}</div></div>
             <div className="stat"><span className="label">Pending payouts</span><div className="value">{formatNGN(fin.pendingPayouts?.total || 0)}</div><div className="sub">{fin.pendingPayouts?.count || 0} requests · Refunds completed {formatNGN(fin.refunds?.completedTotal || 0)} · Failures {fin.paymentFailures || 0}</div></div>
           </div>
+          {analytics && <div className="panel" style={{ overflowX: "auto" }}><h3 style={{ marginTop: 0 }}>Marketplace analytics</h3>
+            <div className="stats">
+              <div className="stat"><span className="label">Funnel (views → purchases)</span><div className="value">{analytics.funnel?.purchases ?? 0}</div><div className="sub">{analytics.funnel?.views ?? 0} views · {analytics.funnel?.addToCart ?? 0} add-to-bag · {analytics.funnel?.checkoutsStarted ?? 0} checkouts</div></div>
+              <div className="stat"><span className="label">Average order value</span><div className="value">{formatNGN(analytics.averageOrderValue || 0)}</div><div className="sub">Repeat purchase rate {analytics.repeatPurchaseRate || 0}%</div></div>
+              <div className="stat"><span className="label">Retention (30d)</span><div className="value">{analytics.retention30d || 0}%</div><div className="sub">{analytics.uniqueBuyers || 0} buyers · {analytics.searches || 0} searches</div></div>
+              <div className="stat"><span className="label">Top searches</span><div className="value" style={{ fontSize: 16, paddingTop: 6 }}>{(analytics.topSearches || []).slice(0, 3).join(" · ") || "—"}</div><div className="sub">Conversion view→cart {analytics.funnel?.viewToCartRate || 0}%</div></div>
+            </div>
+            {(analytics.promotionPerformance || []).length > 0 && <table className="tbl"><thead><tr><th>Code</th><th>Scope</th><th>Uses</th><th>Discount given</th></tr></thead><tbody>
+              {analytics.promotionPerformance.slice(0, 10).map((c: any) => <tr key={c.code}><td><b>{c.code}</b></td><td className="small">{c.scope}</td><td>{c.uses}</td><td>{formatNGN(c.discountTotal)}</td></tr>)}
+            </tbody></table>}
+          </div>}
           <div className="panel" style={{ overflowX: "auto" }}><h3 style={{ marginTop: 0 }}>Refund requests</h3>
             <table className="tbl"><thead><tr><th>Refund</th><th>Order</th><th>Amount</th><th>Status</th><th>Reason</th><th>Actions</th></tr></thead><tbody>
             {(data.refunds || []).map((rf: any) => <tr key={rf.id}><td><b>{rf.id.slice(0, 12)}…</b><span className="muted tiny" style={{ display: "block" }}>{new Date(rf.createdAt).toLocaleDateString("en-NG")}</span></td><td className="small">{String(rf.orderId).slice(0, 12)}…</td><td>{formatNGN(rf.amount)}</td><td><span className={`pill ${rf.status === "completed" ? "green" : rf.status === "rejected" ? "red" : "orange"}`}>{String(rf.status).replaceAll("_", " ")}</span></td><td className="small">{rf.reason || "—"}</td>
@@ -151,6 +173,26 @@ export default function AdminPage() {
             <p className="tiny muted">Category rules override the default for that category; seller-specific rules (API) override both. Rates are snapshotted onto each order line at checkout.</p>
             <button className="btn btn-sm">Save category rate</button>
           </form>
+          <form className="panel" style={{ maxWidth: 640 }} onSubmit={e => { e.preventDefault(); const rule: any = { kind: colForm.kind }; if (colForm.kind === "filter") { if (colForm.category) rule.category = colForm.category; if (colForm.maxPrice) rule.maxPrice = Number(colForm.maxPrice); } act({ action: "create-collection", title: colForm.title, slug: colForm.slug || undefined, description: colForm.description, rule }, "Collection created"); setColForm({ title: "", slug: "", description: "", kind: "filter", category: "", maxPrice: "" }); }}>
+            <h3 style={{ marginTop: 0 }}>Curated collections</h3>
+            <p className="tiny muted">Collections appear on the homepage and at /collections/&lt;slug&gt; — no code changes needed.</p>
+            <div className="form-2">
+              <div className="field-block"><label>Title</label><input className="input" required value={colForm.title} onChange={e => setColForm({ ...colForm, title: e.target.value })} placeholder="Weekend Deals" /></div>
+              <div className="field-block"><label>Slug <span className="hint">(optional)</span></label><input className="input" value={colForm.slug} onChange={e => setColForm({ ...colForm, slug: e.target.value })} placeholder="weekend-deals" /></div>
+            </div>
+            <div className="form-2">
+              <div className="field-block"><label>Rule</label><select className="input" value={colForm.kind} onChange={e => setColForm({ ...colForm, kind: e.target.value })}><option value="filter">Filtered products</option><option value="trending">Trending now</option><option value="best-sellers">Best sellers</option><option value="manual">Manual picks (API)</option></select></div>
+              <div className="field-block"><label>Category slug <span className="hint">(filter rule)</span></label><input className="input" value={colForm.category} onChange={e => setColForm({ ...colForm, category: e.target.value })} placeholder="audio" /></div>
+            </div>
+            <div className="form-2">
+              <div className="field-block"><label>Max price NGN <span className="hint">(optional)</span></label><input className="input" type="number" min="0" value={colForm.maxPrice} onChange={e => setColForm({ ...colForm, maxPrice: e.target.value })} /></div>
+              <div className="field-block"><label>Description</label><input className="input" value={colForm.description} onChange={e => setColForm({ ...colForm, description: e.target.value })} /></div>
+            </div>
+            <button className="btn btn-sm">Create collection</button>
+          </form>
+          <div className="panel" style={{ maxWidth: 640 }}><h3 style={{ marginTop: 0 }}>Existing collections</h3>
+            {(data.collections || []).map((c: any) => <div key={c.id} className="row-between small" style={{ padding: "7px 0", borderBottom: "1px solid var(--line-soft)" }}><span><b>{c.title}</b> <span className="muted">/{c.slug} · {c.rule?.kind}</span></span><span style={{ display: "flex", gap: 6 }}><button className={`pill ${c.active === false ? "red" : "green"}`} onClick={() => act({ action: "update-collection", id: c.id, title: c.title, slug: c.slug, active: c.active === false }, c.active === false ? "Collection shown" : "Collection hidden")}>{c.active === false ? "Hidden — show" : "Visible — hide"}</button><button className="btn btn-ghost btn-sm" style={{ color: "var(--red)" }} onClick={() => confirm("Delete this collection?") && act({ action: "delete-collection", id: c.id }, "Collection deleted")}>Delete</button></span></div>)}
+          </div>
           <div className="panel small muted" style={{ lineHeight: 1.7 }}>
             <b style={{ color: "var(--ink)" }}>Production checklist</b><br />• Set <code>AUTH_SECRET</code>, <code>DATABASE_URL</code> (Postgres), <code>PAYSTACK_SECRET_KEY</code> and/or <code>FLUTTERWAVE_SECRET_KEY</code> in Vercel.<br />• Point each provider’s webhook to <code>/api/payments/paystack/webhook</code> / <code>/api/payments/flutterwave/webhook</code>.<br />• Rotate seeded demo accounts — see README.
           </div>

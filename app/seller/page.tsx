@@ -8,13 +8,14 @@ import { formatNGN } from "@/lib/pricing";
 export default function SellerPage() {
   const { user, showToast } = useStore();
   const [data, setData] = useState<any>(null); const [error, setError] = useState(""); const [tab, setTab] = useState("overview");
-  const [storeForm, setStoreForm] = useState({ storeName: "", description: "" });
+  const [storeForm, setStoreForm] = useState({ storeName: "", description: "", bannerUrl: "", logoUrl: "" });
   const [bankForm, setBankForm] = useState({ bankName: "", bankCode: "", accountNumber: "", accountName: "" });
   const [payoutAmount, setPayoutAmount] = useState("");
+  const [promoForm, setPromoForm] = useState({ code: "", type: "percent", value: "", maxDiscount: "", minOrder: "", category: "" });
   const load = useCallback(async () => {
     const r = await fetch("/api/seller/overview"); const j = await r.json().catch(() => ({}));
     if (!r.ok) { setError(j.error || "Seller dashboard unavailable."); return; }
-    setData(j); setStoreForm({ storeName: j.seller.storeName || "", description: j.seller.description || "" });
+    setData(j); setStoreForm({ storeName: j.seller.storeName || "", description: j.seller.description || "", bannerUrl: j.seller.bannerUrl || "", logoUrl: j.seller.logoUrl || "" });
   }, []);
   useEffect(() => { if (user) load(); }, [user?.id, load]); // eslint-disable-line
   if (!user) return <main className="wrap"><div className="empty-state"><StoreIcon size={40} color="#86868b" /><h2>Sellers sign in here.</h2><p className="muted">Open a store to list products on RUPHL.</p><div style={{ display: "flex", gap: 10, justifyContent: "center", marginTop: 16 }}><Link href="/auth/login?next=/seller" className="btn">Sign in</Link><Link href="/auth/register?role=seller" className="btn btn-outline">Become a seller</Link></div></div></main>;
@@ -30,9 +31,17 @@ export default function SellerPage() {
   }
   async function deleteProduct(id: string, name: string) { if (!confirm(`Delete “${name}”?`)) return; const r = await fetch(`/api/products/${id}`, { method: "DELETE" }); if (r.ok) { showToast("Product deleted"); load(); } else showToast("Could not delete"); }
   async function saveStore(e: React.FormEvent) { e.preventDefault(); const r = await fetch("/api/seller/overview", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(storeForm) }); if (r.ok) { showToast("Store profile saved"); load(); } else showToast("Could not save store profile"); }
+  async function createPromotion(e: React.FormEvent) {
+    e.preventDefault();
+    const r = await fetch("/api/seller/promotions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: promoForm.code, type: promoForm.type, value: Number(promoForm.value), maxDiscount: promoForm.maxDiscount ? Number(promoForm.maxDiscount) : undefined, minOrder: promoForm.minOrder ? Number(promoForm.minOrder) : undefined, scopeCategory: promoForm.category || undefined }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast(j.error || "Could not create promotion"); return; }
+    showToast("Promotion created"); setPromoForm({ code: "", type: "percent", value: "", maxDiscount: "", minOrder: "", category: "" }); load();
+  }
+  async function deletePromotion(id: string) { const r = await fetch(`/api/seller/promotions?id=${id}`, { method: "DELETE" }); if (r.ok) { showToast("Promotion deleted"); load(); } }
   async function saveBank(e: React.FormEvent) { e.preventDefault(); const r = await fetch("/api/seller/payout-profile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(bankForm) }); const j = await r.json().catch(() => ({})); if (!r.ok) { showToast(j.error || "Could not save bank details"); return; } showToast("Payout bank saved"); setBankForm({ bankName: "", bankCode: "", accountNumber: "", accountName: "" }); load(); }
   async function requestPayout(e: React.FormEvent) { e.preventDefault(); const amount = Math.round(Number(payoutAmount)); if (!(amount > 0)) { showToast("Enter a payout amount"); return; } const r = await fetch("/api/seller/payouts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ amount, idempotencyKey: `po_${Date.now()}_${Math.random().toString(36).slice(2, 8)}` }) }); const j = await r.json().catch(() => ({})); if (!r.ok) { showToast(j.error || "Could not request payout"); return; } showToast("Payout requested — admin review pending"); setPayoutAmount(""); load(); }
-  const side = [{ id: "overview", label: "Overview", icon: <LayoutDashboard size={17} /> }, { id: "products", label: "Products", icon: <Package size={17} /> }, { id: "orders", label: "Orders", icon: <ShoppingBag size={17} /> }, { id: "store", label: "Store profile", icon: <StoreIcon size={17} /> }, { id: "payouts", label: "Payouts", icon: <Banknote size={17} /> }];
+  const side = [{ id: "overview", label: "Overview", icon: <LayoutDashboard size={17} /> }, { id: "products", label: "Products", icon: <Package size={17} /> }, { id: "orders", label: "Orders", icon: <ShoppingBag size={17} /> }, { id: "store", label: "Store profile", icon: <StoreIcon size={17} /> }, { id: "payouts", label: "Payouts", icon: <Banknote size={17} /> }, { id: "promotions", label: "Promotions", icon: <TrendingUp size={17} /> }];
   return (
     <div className="dash">
       <aside className="dash-side">
@@ -55,7 +64,16 @@ export default function SellerPage() {
             {data.productSales.length === 0 ? <p className="muted small">No verified sales yet. Share your storefront when your products are live.</p> : data.productSales.map((x: any) => (
               <div className="bar-row" key={x.productId}><span style={{ width: 170, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{x.name}</span><span className="bar-track"><span className="bar-fill" style={{ width: `${Math.round(x.revenue / maxRev * 100)}%`, display: "block" }} /></span><b>{formatNGN(x.revenue)}</b><span className="muted">×{x.units}</span></div>
             ))}</div>
+          <div className="panel"><h3 style={{ marginTop: 0 }}>Product performance</h3>
+            {(data.analytics?.productPerformance || []).slice(0, 8).map((x: any) => <div key={x.productId} className="row-between small" style={{ padding: "7px 0", borderBottom: "1px solid var(--line-soft)" }}><span><b>{x.name}</b><span className="muted tiny" style={{ display: "block" }}>{x.views} views · {x.addToCart} add-to-bag · {x.unitsSold} sold · {x.conversionRate}% view→sale</span></span><b>{formatNGN(x.revenue)}</b></div>)}
+            {(data.analytics?.productPerformance || []).length === 0 && <p className="muted small">No product data yet.</p>}
+            <div style={{ display: "flex", gap: 8, marginTop: 12 }}><a className="btn btn-outline btn-sm" href="/api/seller/export?kind=orders" download>Export orders CSV</a><a className="btn btn-outline btn-sm" href="/api/seller/export?kind=products" download>Export products CSV</a></div></div>
+          <div className="panel"><h3 style={{ marginTop: 0 }}>Customer reviews</h3>
+            <p className="small">Average rating <b>{data.reviewInsights?.avgRating || 0}★</b> from {data.reviewInsights?.total || 0} reviews{data.reviewInsights?.pendingModeration ? ` · ${data.reviewInsights.pendingModeration} awaiting moderation` : ""}</p>
+            {(data.reviewInsights?.recent || []).map((r: any) => <div key={r.id} className="small" style={{ padding: "7px 0", borderBottom: "1px solid var(--line-soft)" }}><b>{r.name}</b> · {r.rating}★ <span className="muted">{r.comment?.slice(0, 120)}</span>{r.sellerResponse ? <span className="tiny muted" style={{ display: "block" }}>You responded: {r.sellerResponse.body.slice(0, 120)}</span> : <button className="chevron-link" style={{ fontSize: 12, marginLeft: 8 }} onClick={async () => { const body = prompt("Response to this review:"); if (body) { const rr = await fetch("/api/reviews", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "seller-response", id: r.id, response: body }) }); if (rr.ok) { showToast("Response posted"); load(); } else showToast("Could not respond"); } }}>Respond</button>}</div>)}
+          </div>
           <div className="panel"><h3 style={{ marginTop: 0, display: "flex", gap: 8, alignItems: "center" }}><AlertTriangle size={18} /> Low stock</h3>
+            {(data.analytics?.outOfStock || []).length > 0 && <p className="small" style={{ color: "var(--red)", fontWeight: 600 }}>{data.analytics.outOfStock.length} variant(s) out of stock — restock to resume sales.</p>}
             {data.lowStock.length === 0 ? <p className="muted small">Nothing is running low.</p> : data.lowStock.map((x: any, i: number) => <p key={i} className="small" style={{ margin: "7px 0" }}><b>{x.name}</b> — {x.variantLabel}: <span style={{ color: "var(--red)", fontWeight: 700 }}>{x.stock} left</span> <Link href={`/seller/products/${x.productId}/edit`} className="chevron-link" style={{ fontSize: 13, marginLeft: 8 }}>Restock</Link></p>)}</div>
         </>}
         {tab === "products" && <>
@@ -79,6 +97,8 @@ export default function SellerPage() {
           <form className="panel" onSubmit={saveStore} style={{ maxWidth: 620 }}>
             <div className="field-block"><label>Store name</label><input className="input" value={storeForm.storeName} onChange={e => setStoreForm({ ...storeForm, storeName: e.target.value })} /></div>
             <div className="field-block"><label>Description</label><textarea className="input" rows={4} value={storeForm.description} onChange={e => setStoreForm({ ...storeForm, description: e.target.value })} /></div>
+            <div className="field-block"><label>Store banner URL <span className="hint">(optional, https)</span></label><input className="input" value={storeForm.bannerUrl} onChange={e => setStoreForm({ ...storeForm, bannerUrl: e.target.value })} placeholder="https://…" /></div>
+            <div className="field-block"><label>Store logo URL <span className="hint">(optional, https)</span></label><input className="input" value={storeForm.logoUrl} onChange={e => setStoreForm({ ...storeForm, logoUrl: e.target.value })} placeholder="https://…" /></div>
             <p className="tiny muted">Storefront: /store?sellerId={s.id} · Status: <b>{s.status}</b></p>
             <button className="btn">Save profile</button>
           </form>
@@ -114,6 +134,30 @@ export default function SellerPage() {
             <h3 style={{ marginTop: 0 }}>Payout history</h3>
             {(data.payouts || []).length === 0 ? <p className="muted small">No payouts yet.</p> : <table className="tbl"><thead><tr><th>Reference</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead><tbody>
               {data.payouts.map((po: any) => <tr key={po.id}><td><b>{po.reference}</b><span className="muted tiny" style={{ display: "block" }}>····{po.bankLast4}</span></td><td>{formatNGN(po.amount)}</td><td><span className={`pill ${po.status === "paid" ? "green" : po.status === "rejected" ? "red" : "orange"}`}>{String(po.status).replaceAll("_", " ")}</span></td><td className="small">{new Date(po.createdAt).toLocaleDateString("en-NG")}</td></tr>)}
+            </tbody></table>}
+          </div>
+        </>}
+        {tab === "promotions" && <>
+          <h1 style={{ fontSize: 28, marginTop: 0 }}>Promotions</h1>
+          <p className="muted small">Coupons scoped to your store (and optionally a category). Discounts are validated server-side at checkout; you fund seller promotions from your share.</p>
+          <form className="panel" onSubmit={createPromotion} style={{ maxWidth: 640, marginBottom: 18 }}>
+            <div className="form-2">
+              <div className="field-block"><label>Code</label><input className="input" required value={promoForm.code} onChange={e => setPromoForm({ ...promoForm, code: e.target.value })} placeholder="NOVA15" /></div>
+              <div className="field-block"><label>Type</label><select className="input" value={promoForm.type} onChange={e => setPromoForm({ ...promoForm, type: e.target.value })}><option value="percent">Percent %</option><option value="fixed">Fixed NGN</option></select></div>
+            </div>
+            <div className="form-2">
+              <div className="field-block"><label>Value</label><input className="input" required type="number" min="1" value={promoForm.value} onChange={e => setPromoForm({ ...promoForm, value: e.target.value })} /></div>
+              <div className="field-block"><label>Category <span className="hint">(optional slug)</span></label><input className="input" value={promoForm.category} onChange={e => setPromoForm({ ...promoForm, category: e.target.value })} placeholder="phones" /></div>
+            </div>
+            <div className="form-2">
+              <div className="field-block"><label>Max discount NGN <span className="hint">(optional)</span></label><input className="input" type="number" min="0" value={promoForm.maxDiscount} onChange={e => setPromoForm({ ...promoForm, maxDiscount: e.target.value })} /></div>
+              <div className="field-block"><label>Min order NGN <span className="hint">(optional)</span></label><input className="input" type="number" min="0" value={promoForm.minOrder} onChange={e => setPromoForm({ ...promoForm, minOrder: e.target.value })} /></div>
+            </div>
+            <button className="btn btn-sm">Create promotion</button>
+          </form>
+          <div className="panel"><h3 style={{ marginTop: 0 }}>Your promotions</h3>
+            {(data.promotions || []).length === 0 ? <p className="muted small">No promotions yet.</p> : <table className="tbl"><thead><tr><th>Code</th><th>Discount</th><th>Scope</th><th>Used</th><th></th></tr></thead><tbody>
+              {data.promotions.map((c: any) => <tr key={c.id}><td><b>{c.code}</b></td><td>{c.type === "fixed" ? formatNGN(c.value) : `${c.value}%`}</td><td className="small">{c.scopeCategory ? `Category: ${c.scopeCategory}` : "Whole store"}</td><td>{c.usedCount || 0}</td><td><button className="icon-btn" aria-label={`Delete ${c.code}`} onClick={() => deletePromotion(c.id)}><Trash2 size={16} /></button></td></tr>)}
             </tbody></table>}
           </div>
         </>}

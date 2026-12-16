@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ChevronRight, Truck, ShieldCheck, CreditCard, Headset, RefreshCcw } from "lucide-react";
 import { getProducts, getCategories, getProductBySlug } from "@/lib/data";
+import { listCollections, resolveCollection, trendingProducts } from "@/lib/discovery";
 import { formatNGN } from "@/lib/pricing";
 import ProductCard from "@/components/ProductCard";
 import Rail from "@/components/Rail";
@@ -22,10 +23,12 @@ function RailCard({ p }: { p: any }) {
 }
 
 export default async function Home() {
-  const [latest, featured, deals, cats, heroP, bookP, audioP, watchP] = await Promise.all([
+  const [latest, featured, deals, cats, heroP, bookP, audioP, watchP, trending, cols] = await Promise.all([
     getProducts({ isNew: true, limit: 8 }), getProducts({ featured: true, limit: 6 }), getProducts({ deals: true, limit: 8 }),
     getCategories(), getProductBySlug("ruphl-one"), getProductBySlug("arc-book-14"), getProductBySlug("auralite-pro"), getProductBySlug("orbit-watch-s2"),
+    trendingProducts(8), listCollections(),
   ]);
+  const collectionRails = await Promise.all(cols.slice(0, 4).map(async (c: any) => ({ col: c, products: await resolveCollection(c, 8) })));
   const jsonLd = { "@context": "https://schema.org", "@type": "WebSite", name: "RUPHL", url: process.env.NEXT_PUBLIC_SITE_URL || "https://ruphl-store.vercel.app", potentialAction: { "@type": "SearchAction", target: "/store?q={search_term_string}", "query-input": "required name=search_term_string" } };
   return (
     <main>
@@ -92,6 +95,24 @@ export default async function Home() {
           <Rail>{deals.products.map((p: any) => <RailCard key={p.id} p={p} />)}</Rail>
         </div>
       </section>
+
+      {/* Trending + curated collections (admin-managed) */}
+      {trending.length > 0 && (
+        <section className="section section-grey" style={{ paddingTop: 52 }}>
+          <div className="wrap-wide">
+            <Reveal><div className="section-head"><h2>Trending now. <span className="gradient-text">Most viewed and fastest moving.</span></h2></div></Reveal>
+            <Rail>{trending.map((p: any) => <RailCard key={p.id} p={p} />)}</Rail>
+          </div>
+        </section>
+      )}
+      {collectionRails.filter(r => r.products.length > 0).map(({ col, products }) => (
+        <section className="section" key={col.id} style={{ paddingTop: 8 }}>
+          <div className="wrap-wide">
+            <Reveal><div className="section-head"><h2>{col.title}. <span className="gradient-text">{col.description || ""}</span></h2><Link className="chevron-link" href={`/collections/${col.slug}`}>Shop the collection <ChevronRight size={16} /></Link></div></Reveal>
+            <Rail>{products.map((p: any) => <RailCard key={p.id} p={p} />)}</Rail>
+          </div>
+        </section>
+      ))}
 
       {/* Recommended / featured grid */}
       <section className="section section-grey" id="story">

@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, Truck, Store as StoreIcon, RotateCcw, ShieldCheck, Star } from "lucide-react";
@@ -18,13 +18,38 @@ export default function ProductDetail({ p, reviews, related, categoryName }: { p
   const price = variant ? p.price + (variant.modifier || 0) : p.price;
   const colors = useMemo(() => { const m = new Map(); variants.forEach((v: any) => { if (!m.has(v.colorName)) m.set(v.colorName, v); }); return [...m.values()]; }, [variants]);
   const ship = shippingFor(price * qty);
+  const viewedRef = useRef(false);
+  useEffect(() => { if (viewedRef.current) return; viewedRef.current = true; fetch("/api/events", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "product_view", productId: p.id }) }).catch(() => {}); }, [p.id]); // eslint-disable-line
+  const [reviewImages, setReviewImages] = useState<string[]>([]);
+  async function onReviewImages(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = [...(e.target.files || [])].slice(0, 3);
+    for (const f of files) {
+      const dataUrl = await new Promise<string>(res => { const rd = new FileReader(); rd.onload = () => res(String(rd.result)); rd.readAsDataURL(f); });
+      const r = await fetch("/api/uploads", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: f.name, mime: f.type, dataUrl }) });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.url) setReviewImages(prev => [...prev, j.url].slice(0, 4)); else showToast(j.error || "Image upload failed");
+    }
+    e.target.value = "";
+  }
+  async function voteReview(id: string) {
+    if (!user) { showToast("Sign in to vote"); return; }
+    const r = await fetch("/api/reviews", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "vote", id }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast(j.error || "Could not vote"); return; }
+    router.refresh();
+  }
+  async function reportReview(id: string) {
+    if (!user) { showToast("Sign in to report"); return; }
+    const r = await fetch("/api/reviews", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "report", id }) });
+    if (r.ok) { showToast("Thanks — our team will review this"); router.refresh(); } else showToast("Could not report review");
+  }
   async function submitReview() {
     if (!comment.trim()) { showToast("Write a few words about the product"); return; }
     setPosting(true);
-    const r = await fetch("/api/reviews", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ productId: p.id, rating, comment }) });
+    const r = await fetch("/api/reviews", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ productId: p.id, rating, comment, images: reviewImages }) });
     const j = await r.json().catch(() => ({})); setPosting(false);
     if (!r.ok) { showToast(j.error || "Could not post review"); return; }
-    setComment(""); showToast("Thanks — review posted"); router.refresh();
+    setComment(""); setReviewImages([]); showToast(j.review?.status === "pending" ? "Thanks — your review is awaiting moderation" : "Thanks — review posted"); router.refresh();
   }
   return (
     <div className="wrap-wide">
@@ -75,13 +100,19 @@ export default function ProductDetail({ p, reviews, related, categoryName }: { p
         <h2 style={{ fontSize: 28, marginBottom: 4 }}>Reviews</h2>
         <p style={{ marginBottom: 8 }}><Stars rating={p.rating} count={p.reviewsCount} /> <span className="muted small">based on {p.reviewsCount} review{p.reviewsCount === 1 ? "" : "s"}</span></p>
         {reviews.length === 0 ? <p className="muted">No reviews yet. Be the first to share your experience.</p> : reviews.map((r: any) => (
-          <div className="review" key={r.id}><div className="review-head"><span className="avatar">{(r.name || "R")[0]}</span><b style={{ color: "var(--ink)" }}>{r.name}</b><Stars rating={r.rating} /><span>{new Date(r.createdAt).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })}</span></div><p>{r.comment}</p></div>
+          <div className="review" key={r.id}><div className="review-head"><span className="avatar">{(r.name || "R")[0]}</span><b style={{ color: "var(--ink)" }}>{r.name}</b><Stars rating={r.rating} />{r.verifiedPurchase && <span className="pill green">Verified purchase</span>}<span>{new Date(r.createdAt).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })}</span></div><p>{r.comment}</p>
+            {r.images?.length > 0 && <div style={{ display: "flex", gap: 8, margin: "8px 0" }}>{r.images.map((im: string, ii: number) => <img key={ii} src={im} alt="" style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 10 }} loading="lazy" />)}</div>}
+            {r.sellerResponse && <div style={{ background: "var(--grey)", borderRadius: 12, padding: "10px 14px", margin: "8px 0" }}><b className="small">Response from {p.sellerName}</b><p className="small" style={{ margin: "4px 0 0" }}>{r.sellerResponse.body}</p></div>}
+            <div style={{ display: "flex", gap: 14, marginTop: 6 }}><button className="chevron-link" style={{ fontSize: 13 }} onClick={() => voteReview(r.id)}>Helpful ({r.helpfulVotes?.length || 0})</button><button className="chevron-link" style={{ fontSize: 13 }} onClick={() => reportReview(r.id)}>Report</button></div></div>
         ))}
         <div className="panel" style={{ marginTop: 26 }}>
           <h3 style={{ marginTop: 0 }}>Write a review</h3>
           {user ? (<>
             <div style={{ display: "flex", gap: 4, marginBottom: 14 }} role="radiogroup" aria-label="Your rating">{[1, 2, 3, 4, 5].map(n => <button key={n} onClick={() => setRating(n)} aria-label={`${n} star${n > 1 ? "s" : ""}`} style={{ border: 0, background: "none", padding: 2 }}><Star size={26} color="#f5a623" fill={n <= rating ? "#f5a623" : "none"} /></button>)}</div>
             <textarea className="input" rows={3} placeholder="What did you think of this product?" value={comment} onChange={e => setComment(e.target.value)} aria-label="Your review" />
+            <div style={{ marginTop: 12 }}><label className="small muted">Add photos (optional, up to 4)<input type="file" accept="image/png,image/jpeg,image/webp" multiple style={{ display: "block", marginTop: 6 }} onChange={onReviewImages} /></label>
+            {reviewImages.length > 0 && <div style={{ display: "flex", gap: 8, marginTop: 8 }}>{reviewImages.map((im, ii) => <span key={ii} style={{ position: "relative" }}><img src={im} alt="" style={{ width: 56, height: 56, objectFit: "cover", borderRadius: 8 }} /><button type="button" className="icon-btn" aria-label="Remove image" onClick={() => setReviewImages(reviewImages.filter((_, x) => x !== ii))} style={{ position: "absolute", top: -6, right: -6, background: "#fff" }}>×</button></span>)}</div>}</div>
+            <p className="tiny muted">Reviews from verified purchases appear immediately; others are moderated first.</p>
             <button className="btn" style={{ marginTop: 14 }} disabled={posting} onClick={submitReview}>{posting ? "Posting…" : "Post review"}</button>
           </>) : <p className="small"><Link href={"/auth/login?next=" + encodeURIComponent(`/store/${p.slug}`)} className="chevron-link" style={{ fontSize: 14 }}>Sign in to write a review</Link></p>}
         </div>

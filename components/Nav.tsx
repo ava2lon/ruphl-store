@@ -10,13 +10,14 @@ export default function Nav() {
   const { cartCount, setCartOpen, user, logout } = useStore();
   const [mega, setMega] = useState(false); const [search, setSearch] = useState(false); const [mobile, setMobile] = useState(false); const [acct, setAcct] = useState(false);
   const [cats, setCats] = useState<any[]>([]); const [q, setQ] = useState(""); const [sugg, setSugg] = useState<any[]>([]);
+  const [popular, setPopular] = useState<string[]>([]);
   const router = useRouter();
   useEffect(() => { fetch("/api/categories").then(r => r.json()).then(j => setCats(j.categories || [])).catch(() => {}); }, []);
   useEffect(() => {
-    if (!q.trim()) return;
-    const t = setTimeout(() => fetch("/api/products?q=" + encodeURIComponent(q) + "&limit=6").then(r => r.json()).then(j => setSugg(j.products || [])).catch(() => setSugg([])), 180);
+    if (!q.trim()) { if (search) fetch("/api/search/suggest?q=").then(r => r.json()).then(j => setPopular(j.popular || [])).catch(() => {}); return; }
+    const t = setTimeout(() => fetch("/api/search/suggest?q=" + encodeURIComponent(q)).then(r => r.json()).then(j => { setSugg(j.products || []); setPopular(j.popular || []); }).catch(() => setSugg([])), 180);
     return () => clearTimeout(t);
-  }, [q]);
+  }, [q, search]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setSearch(false); setMega(false); setMobile(false); setAcct(false); } };
     window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
@@ -82,6 +83,7 @@ export default function Nav() {
           {q.trim() && sugg.length > 0 ? sugg.map((p: any) => (
             <Link key={p.id} href={`/store/${p.slug}`} className="suggest-row" onClick={closeAll}><img src={(p.images?.[0] || "").replace("w=1200", "w=200")} alt="" loading="lazy" /><span><b>{p.name}</b><span>{p.brand} · {formatNGN(p.fromPrice ?? p.price)}</span></span></Link>
           )) : q.trim() ? <p className="muted small" style={{ padding: "14px 8px" }}>No suggestions yet — press Enter to search the full catalogue for “{q.trim()}”.</p> : (<>
+            {popular.length > 0 && (<><p className="ql-title">Popular searches</p>{popular.map(term => <button key={term} className="ql-row" onClick={() => { setQ(term); }}>{term}</button>)}</>)}
             <p className="ql-title">Quick Links</p>
             {quickLinks.map(l => <Link key={l.label} href={l.href} className="ql-row" onClick={closeAll}><ArrowUpRight size={16} color="#86868b" /> {l.label}</Link>)}
           </>)}
