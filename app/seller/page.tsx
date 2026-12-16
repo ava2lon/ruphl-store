@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { LayoutDashboard, Package, ShoppingBag, Store as StoreIcon, Plus, Pencil, Trash2, TrendingUp, AlertTriangle } from "lucide-react";
+import { LayoutDashboard, Package, ShoppingBag, Store as StoreIcon, Plus, Pencil, Trash2, TrendingUp, AlertTriangle, Banknote } from "lucide-react";
 import { useStore } from "@/components/StoreContext";
 import { formatNGN } from "@/lib/pricing";
 
@@ -9,6 +9,8 @@ export default function SellerPage() {
   const { user, showToast } = useStore();
   const [data, setData] = useState<any>(null); const [error, setError] = useState(""); const [tab, setTab] = useState("overview");
   const [storeForm, setStoreForm] = useState({ storeName: "", description: "" });
+  const [bankForm, setBankForm] = useState({ bankName: "", bankCode: "", accountNumber: "", accountName: "" });
+  const [payoutAmount, setPayoutAmount] = useState("");
   const load = useCallback(async () => {
     const r = await fetch("/api/seller/overview"); const j = await r.json().catch(() => ({}));
     if (!r.ok) { setError(j.error || "Seller dashboard unavailable."); return; }
@@ -28,7 +30,9 @@ export default function SellerPage() {
   }
   async function deleteProduct(id: string, name: string) { if (!confirm(`Delete “${name}”?`)) return; const r = await fetch(`/api/products/${id}`, { method: "DELETE" }); if (r.ok) { showToast("Product deleted"); load(); } else showToast("Could not delete"); }
   async function saveStore(e: React.FormEvent) { e.preventDefault(); const r = await fetch("/api/seller/overview", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(storeForm) }); if (r.ok) { showToast("Store profile saved"); load(); } else showToast("Could not save store profile"); }
-  const side = [{ id: "overview", label: "Overview", icon: <LayoutDashboard size={17} /> }, { id: "products", label: "Products", icon: <Package size={17} /> }, { id: "orders", label: "Orders", icon: <ShoppingBag size={17} /> }, { id: "store", label: "Store profile", icon: <StoreIcon size={17} /> }];
+  async function saveBank(e: React.FormEvent) { e.preventDefault(); const r = await fetch("/api/seller/payout-profile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(bankForm) }); const j = await r.json().catch(() => ({})); if (!r.ok) { showToast(j.error || "Could not save bank details"); return; } showToast("Payout bank saved"); setBankForm({ bankName: "", bankCode: "", accountNumber: "", accountName: "" }); load(); }
+  async function requestPayout(e: React.FormEvent) { e.preventDefault(); const amount = Math.round(Number(payoutAmount)); if (!(amount > 0)) { showToast("Enter a payout amount"); return; } const r = await fetch("/api/seller/payouts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ amount, idempotencyKey: `po_${Date.now()}_${Math.random().toString(36).slice(2, 8)}` }) }); const j = await r.json().catch(() => ({})); if (!r.ok) { showToast(j.error || "Could not request payout"); return; } showToast("Payout requested — admin review pending"); setPayoutAmount(""); load(); }
+  const side = [{ id: "overview", label: "Overview", icon: <LayoutDashboard size={17} /> }, { id: "products", label: "Products", icon: <Package size={17} /> }, { id: "orders", label: "Orders", icon: <ShoppingBag size={17} /> }, { id: "store", label: "Store profile", icon: <StoreIcon size={17} /> }, { id: "payouts", label: "Payouts", icon: <Banknote size={17} /> }];
   return (
     <div className="dash">
       <aside className="dash-side">
@@ -66,7 +70,7 @@ export default function SellerPage() {
           <h1 style={{ fontSize: 28, marginTop: 0 }}>Orders</h1><p className="muted small">Only orders containing your items are shown. Amounts are your items’ share.</p>
           <div className="panel" style={{ overflowX: "auto" }}><table className="tbl"><thead><tr><th>Order</th><th>Buyer</th><th>Items (yours)</th><th>Status</th><th>Tracking</th><th></th></tr></thead><tbody>
             {data.orders.map((o: any) => { const mine = o.items.filter((i: any) => i.sellerId === s.id); return <tr key={o.id}><td><b>{o.id.slice(0, 12)}…</b><span className="muted tiny" style={{ display: "block" }}>{new Date(o.createdAt).toLocaleDateString("en-NG")}</span></td><td>{o.userName}<span className="muted tiny" style={{ display: "block" }}>{o.address?.city}</span></td><td>{mine.map((i: any, idx: number) => <span key={idx} style={{ display: "block" }}>{i.name} ×{i.qty}</span>)}</td>
-              <td><select className="select" style={{ width: 150, padding: "7px 9px", fontSize: 13 }} value={o.status} disabled={o.status === "PENDING_PAYMENT" || o.status === "CANCELLED"} onChange={e => patchOrder(o.id, e.target.value)} aria-label={`Status for order ${o.id}`}>{["PROCESSING", "SHIPPED", "DELIVERED", "CANCELLED"].map(x => <option key={x} value={x}>{x.replaceAll("_", " ")}</option>)}{o.status === "PENDING_PAYMENT" && <option value="PENDING_PAYMENT">PENDING PAYMENT</option>}</select></td>
+              <td><select className="select" style={{ width: 150, padding: "7px 9px", fontSize: 13 }} value={o.status} disabled={o.status === "PENDING_PAYMENT" || o.status === "CANCELLED"} onChange={e => patchOrder(o.id, e.target.value)} aria-label={`Status for order ${o.id}`}>{["PROCESSING", "READY_FOR_DISPATCH", "SHIPPED", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"].map(x => <option key={x} value={x}>{x.replaceAll("_", " ")}</option>)}{o.status === "PENDING_PAYMENT" && <option value="PENDING_PAYMENT">PENDING PAYMENT</option>}</select></td>
               <td className="small">{o.tracking || "—"}<button className="btn btn-ghost btn-sm" onClick={() => { const t = prompt("Tracking note / carrier reference:"); if (t) patchOrder(o.id, o.status === "PENDING_PAYMENT" ? "PROCESSING" : o.status, t); }}>Add</button></td></tr>; })}
           </tbody></table>{data.orders.length === 0 && <p className="muted" style={{ padding: 16 }}>No orders yet.</p>}</div>
         </>}
@@ -78,6 +82,40 @@ export default function SellerPage() {
             <p className="tiny muted">Storefront: /store?sellerId={s.id} · Status: <b>{s.status}</b></p>
             <button className="btn">Save profile</button>
           </form>
+        </>}
+        {tab === "payouts" && <>
+          <h1 style={{ fontSize: 28, marginTop: 0 }}>Payouts</h1>
+          <p className="muted small">Your commission is deducted automatically. Funds become available after delivery; payouts are reviewed by RUPHL admin before release.</p>
+          <div className="stats" style={{ marginBottom: 18 }}>
+            <div className="stat"><span className="label">Available balance</span><div className="value">{formatNGN(data.balances?.availableBalance || 0)}</div></div>
+            <div className="stat"><span className="label">Pending (in fulfilment)</span><div className="value">{formatNGN(data.balances?.pendingBalance || 0)}</div></div>
+            <div className="stat"><span className="label">Total paid out</span><div className="value">{formatNGN(data.balances?.paidOut || 0)}</div></div>
+          </div>
+          <div className="panel" style={{ maxWidth: 620, marginBottom: 18 }}>
+            <h3 style={{ marginTop: 0 }}>Payout bank account</h3>
+            {s.payoutBank ? <p className="small">{s.payoutBank.bankName} ····{s.payoutBank.accountLast4}{s.payoutBank.accountName ? ` · ${s.payoutBank.accountName}` : ""} <span className="pill orange">{s.payoutBank.verifiedStatus || "manual"}</span></p> : <p className="muted small">No bank account saved yet — add one to request payouts.</p>}
+            <form onSubmit={saveBank}>
+              <div className="field-block"><label>Bank name</label><input className="input" required value={bankForm.bankName} onChange={e => setBankForm({ ...bankForm, bankName: e.target.value })} placeholder="e.g. GTBank" /></div>
+              <div className="form-2">
+                <div className="field-block"><label>Bank code <span className="hint">(optional, for name verification)</span></label><input className="input" value={bankForm.bankCode} onChange={e => setBankForm({ ...bankForm, bankCode: e.target.value })} placeholder="058" /></div>
+                <div className="field-block"><label>Account number <span className="hint">(10 digits)</span></label><input className="input" required inputMode="numeric" value={bankForm.accountNumber} onChange={e => setBankForm({ ...bankForm, accountNumber: e.target.value })} placeholder="0123456789" autoComplete="off" /></div>
+              </div>
+              <button className="btn btn-outline btn-sm" type="submit">Save bank details</button>
+              <p className="tiny muted" style={{ marginTop: 8 }}>Account numbers are encrypted at rest and never shown in full.</p>
+            </form>
+          </div>
+          <form className="panel" onSubmit={requestPayout} style={{ maxWidth: 620, marginBottom: 18 }}>
+            <h3 style={{ marginTop: 0 }}>Request payout</h3>
+            <div className="field-block"><label>Amount (NGN)</label><input className="input" required inputMode="numeric" value={payoutAmount} onChange={e => setPayoutAmount(e.target.value)} placeholder="0" /></div>
+            <button className="btn btn-sm" type="submit" disabled={!data.balances?.availableBalance}>Request payout</button>
+            <p className="tiny muted" style={{ marginTop: 8 }}>Available: {formatNGN(data.balances?.availableBalance || 0)}. Duplicate submissions are protected.</p>
+          </form>
+          <div className="panel">
+            <h3 style={{ marginTop: 0 }}>Payout history</h3>
+            {(data.payouts || []).length === 0 ? <p className="muted small">No payouts yet.</p> : <table className="tbl"><thead><tr><th>Reference</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead><tbody>
+              {data.payouts.map((po: any) => <tr key={po.id}><td><b>{po.reference}</b><span className="muted tiny" style={{ display: "block" }}>····{po.bankLast4}</span></td><td>{formatNGN(po.amount)}</td><td><span className={`pill ${po.status === "paid" ? "green" : po.status === "rejected" ? "red" : "orange"}`}>{String(po.status).replaceAll("_", " ")}</span></td><td className="small">{new Date(po.createdAt).toLocaleDateString("en-NG")}</td></tr>)}
+            </tbody></table>}
+          </div>
         </>}
       </main>
     </div>

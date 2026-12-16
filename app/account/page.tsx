@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Package, Heart, User, LogOut, ChevronRight } from "lucide-react";
+import { Package, Heart, User, LogOut, ChevronRight, Bell } from "lucide-react";
 import { useStore } from "@/components/StoreContext";
 import { formatNGN } from "@/lib/pricing";
 import ProductCard from "@/components/ProductCard";
@@ -10,8 +10,9 @@ import ProductCard from "@/components/ProductCard";
 const statusPill = (s: string) => s === "DELIVERED" ? "green" : s === "CANCELLED" ? "red" : s === "PENDING_PAYMENT" ? "orange" : "blue";
 export default function AccountPage() {
   const { user, logout, showToast, refresh } = useStore(); const router = useRouter();
-  const [tab, setTab] = useState<"orders" | "wishlist" | "profile">("orders");
+  const [tab, setTab] = useState<"orders" | "wishlist" | "profile" | "notifications">("orders");
   const [orders, setOrders] = useState<any[]>([]); const [products, setProducts] = useState<any[]>([]); const [loading, setLoading] = useState(true);
+  const [notifications, setNotifications] = useState<any[]>([]); const [unread, setUnread] = useState(0);
   const [profile, setProfile] = useState({ name: "", phone: "", fullName: "", addrPhone: "", line1: "", line2: "", city: "", state: "", country: "Nigeria" });
   const [syncedFor, setSyncedFor] = useState("");
   if (user && syncedFor !== user.id) {
@@ -22,6 +23,7 @@ export default function AccountPage() {
     if (!user) return;
     Promise.all([fetch("/api/orders").then(r => r.json()).catch(() => ({ orders: [] })), fetch("/api/products?limit=200").then(r => r.json()).catch(() => ({ products: [] }))])
       .then(([o, p]) => { setOrders(o.orders || []); setProducts(p.products || []); }).finally(() => setLoading(false));
+    fetch("/api/notifications").then(r => r.json()).catch(() => ({})) .then(j => { setNotifications(j.notifications || []); setUnread(j.unread || 0); });
   }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!user) return <main className="wrap"><div className="empty-state"><User size={40} color="#86868b" /><h2>Sign in to your account.</h2><p className="muted">Track orders, manage your wishlist and profile.</p><Link href="/auth/login?next=/account" className="btn" style={{ marginTop: 16 }}>Sign in</Link></div></main>;
   const saved = products.filter(p => (user.wishlist || []).includes(p.id));
@@ -38,7 +40,29 @@ export default function AccountPage() {
     if (!r.ok) { showToast(j.error || "Could not cancel"); return; }
     setOrders(orders.map(o => o.id === id ? j.order : o)); showToast("Order cancelled");
   }
-  async function resendVerification() {
+  async function requestRefund(o: any) {
+    const amtStr = prompt(`Refund amount in NGN (full order total is ${formatNGN(o.total)}; leave empty for full refund):`);
+    if (amtStr === null) return;
+    const reason = prompt("Reason for the refund request:");
+    if (reason === null) return;
+    const amount = amtStr.trim() ? Math.round(Number(amtStr.replace(/,/g, ""))) : undefined;
+    if (amtStr.trim() && !(amount! > 0)) { showToast("Enter a valid amount"); return; }
+    const r = await fetch(`/api/orders/${o.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "request-refund", amount, reason }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast(j.error || "Could not request refund"); return; }
+    setOrders(orders.map(x => x.id === o.id ? j.order : x)); showToast("Refund requested — RUPHL admin will review it");
+  }
+  async function confirmDelivery(o: any) {
+    const r = await fetch(`/api/orders/${o.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "confirm-delivery" }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast(j.error || "Could not confirm delivery"); return; }
+    setOrders(orders.map(x => x.id === o.id ? j.order : x)); showToast("Delivery confirmed");
+  }
+  async function markAllRead() {
+    const r = await fetch("/api/notifications", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ all: true }) });
+    if (r.ok) { setNotifications(notifications.map(n => ({ ...n, read: true }))); setUnread(0); }
+  }
+async function resendVerification() {
     const r = await fetch("/api/auth/resend-verification", { method: "POST" });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { showToast(j.error || "Could not resend verification email"); return; }
@@ -55,6 +79,7 @@ export default function AccountPage() {
         <button className={`chip ${tab === "orders" ? "on" : ""}`} onClick={() => setTab("orders")}><Package size={14} style={{ verticalAlign: -2 }} /> Orders</button>
         <button className={`chip ${tab === "wishlist" ? "on" : ""}`} onClick={() => setTab("wishlist")}><Heart size={14} style={{ verticalAlign: -2 }} /> Wishlist ({saved.length})</button>
         <button className={`chip ${tab === "profile" ? "on" : ""}`} onClick={() => setTab("profile")}><User size={14} style={{ verticalAlign: -2 }} /> Profile &amp; addresses</button>
+        <button className={`chip ${tab === "notifications" ? "on" : ""}`} onClick={() => setTab("notifications")}><Bell size={14} style={{ verticalAlign: -2 }} /> Notifications{unread > 0 ? ` (${unread})` : ""}</button>
         {user.role === "SELLER" && <Link href="/seller" className="chip">Seller Dashboard <ChevronRight size={13} /></Link>}
         {user.role === "ADMIN" && <Link href="/admin" className="chip">Admin Dashboard <ChevronRight size={13} /></Link>}
       </div>
@@ -70,12 +95,22 @@ export default function AccountPage() {
             </div>))}</div>
           <div className="row-between small" style={{ flexWrap: "wrap", gap: 8 }}><span className="muted">Total {formatNGN(o.total)} · {o.payment?.provider} · Ref {o.payment?.reference}</span>
             <span style={{ display: "flex", gap: 8 }}>{o.status === "PENDING_PAYMENT" && <button className="btn btn-sm btn-outline" onClick={async () => { const r = await fetch(`/api/payments/${o.payment.provider}/initialize`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ orderId: o.id }) }); const j = await r.json().catch(() => ({})); if (j.authorization_url) location.href = j.authorization_url; else showToast(j.error || "Payment unavailable"); }}>Pay now</button>}
+            {["PROCESSING", "READY_FOR_DISPATCH", "SHIPPED", "OUT_FOR_DELIVERY", "DELIVERED"].includes(o.status) && <button className="btn btn-sm btn-outline" onClick={() => requestRefund(o)}>Request refund</button>}
+            {(o.status === "SHIPPED" || o.status === "OUT_FOR_DELIVERY") && <button className="btn btn-sm btn-outline" onClick={() => confirmDelivery(o)}>Confirm delivery</button>}
             {o.status === "PENDING_PAYMENT" && <button className="btn btn-sm btn-ghost" style={{ color: "var(--red)" }} onClick={() => cancelOrder(o.id)}>Cancel order</button>}</span></div>
           <div className="timeline" style={{ marginTop: 18 }}>{(o.timeline || []).map((t: any, i: number) => <div key={i} className="t-item done"><b className="small">{t.status.replaceAll("_", " ")}</b><span className="muted tiny" style={{ display: "block" }}>{new Date(t.at).toLocaleString("en-NG")} — {t.note}</span></div>)}
             {o.tracking && o.tracking !== "Not shipped yet" && <p className="small muted">Tracking: {o.tracking}</p>}</div>
         </article>
       )))}
       {tab === "wishlist" && (saved.length === 0 ? <div className="empty-state" style={{ background: "var(--grey)", borderRadius: 20 }}><Heart size={36} color="#86868b" /><h2>Your wishlist is empty.</h2><Link href="/store" className="btn" style={{ marginTop: 12 }}>Explore the store</Link></div> : <div className="grid-products">{saved.map((p: any) => <ProductCard key={p.id} p={p} />)}</div>)}
+      {tab === "notifications" && (
+        <div className="panel" style={{ maxWidth: 760 }}>
+          <div className="row-between" style={{ marginBottom: 10 }}><h2 style={{ margin: 0, fontSize: 21 }}>Notifications</h2>{unread > 0 && <button className="btn btn-sm btn-outline" onClick={markAllRead}>Mark all read ({unread})</button>}</div>
+          {notifications.length === 0 ? <p className="muted small">No notifications yet. Order and payment updates will appear here.</p> : notifications.map((n: any) => (
+            <div key={n.id} style={{ padding: "10px 0", borderBottom: "1px solid var(--line-soft)", opacity: n.read ? 0.75 : 1 }}><b className="small">{n.title}</b>{!n.read && <span className="pill blue" style={{ marginLeft: 8 }}>New</span>}<span className="muted tiny" style={{ display: "block" }}>{new Date(n.createdAt).toLocaleString("en-NG")}</span><span className="small muted" style={{ display: "block" }}>{n.body}</span></div>
+          ))}
+        </div>
+      )}
       {tab === "profile" && (
         <form className="panel" onSubmit={saveProfile} style={{ maxWidth: 640 }}>
           <h2 style={{ marginTop: 0, fontSize: 21 }}>Profile</h2>

@@ -5,12 +5,14 @@ import { useRouter } from "next/navigation";
 import { Lock, CreditCard, Truck, Store as StoreIcon, Zap } from "lucide-react";
 import { useStore } from "@/components/StoreContext";
 import { formatNGN, shippingFor } from "@/lib/pricing";
+import { NIGERIAN_STATES, estimatedDelivery } from "@/lib/shipping";
 export default function CheckoutPage() {
   const { cart, subtotal, user, refresh, showToast } = useStore(); const router = useRouter();
   const [addr, setAddr] = useState({ fullName: "", email: "", phone: "", line1: "", line2: "", city: "", state: "", country: "Nigeria" });
   const [method, setMethod] = useState("standard"); const [provider, setProvider] = useState("paystack"); const [coupon, setCoupon] = useState("");
   const [error, setError] = useState(""); const [busy, setBusy] = useState(false); const [note, setNote] = useState("");
   const [syncedFor, setSyncedFor] = useState("");
+  const [idempotencyKey] = useState(() => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `ck_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`));
   if (user && syncedFor !== user.id) {
     setSyncedFor(user.id);
     setAddr(a => ({ ...a, fullName: user.address?.fullName || user.name || a.fullName, email: user.email || a.email, phone: user.address?.phone || user.phone || "", line1: user.address?.line1 || "", line2: user.address?.line2 || "", city: user.address?.city || "", state: user.address?.state || "", country: user.address?.country || "Nigeria" }));
@@ -20,7 +22,7 @@ export default function CheckoutPage() {
   if (!cart.length && !busy && !note) return <main className="wrap"><div className="empty-state"><h2>Your bag is empty.</h2><p className="muted">Add something you love first.</p><Link href="/store" className="btn" style={{ marginTop: 14 }}>Continue shopping</Link></div></main>;
   async function placeOrder(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError(""); setNote("");
-    const r = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address: addr, email: addr.email, shippingMethod: method, provider, couponCode: coupon.trim() || undefined }) });
+    const r = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address: addr, email: addr.email, shippingMethod: method, provider, couponCode: coupon.trim() || undefined, idempotencyKey }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { setBusy(false); setError(j.error || "Could not create your order."); return; }
     const orderId = j.order.id;
@@ -49,7 +51,7 @@ export default function CheckoutPage() {
             <div className="field-block"><label>Address line 2 <span className="hint">(optional)</span></label><input className="input" value={addr.line2} onChange={set("line2")} autoComplete="address-line2" /></div>
             <div className="form-2">
               <div className="field-block"><label>City</label><input className="input" required value={addr.city} onChange={set("city")} autoComplete="address-level2" /></div>
-              <div className="field-block"><label>State</label><input className="input" value={addr.state} onChange={set("state")} autoComplete="address-level1" /></div>
+              <div className="field-block"><label>State</label><select className="input" required value={addr.state} onChange={set("state")}><option value="">Select state…</option>{NIGERIAN_STATES.map(st => <option key={st} value={st}>{st}</option>)}{addr.state && !NIGERIAN_STATES.includes(addr.state) && <option value={addr.state}>{addr.state}</option>}</select></div>
             </div>
             <div className="field-block"><label>Country</label><input className="input" value={addr.country} onChange={set("country")} /></div>
 
@@ -60,6 +62,7 @@ export default function CheckoutPage() {
               <button type="button" key={o.id} className={`pay-opt ${method === o.id ? "on" : ""}`} onClick={() => setMethod(o.id)} aria-pressed={method === o.id}>{o.icon}<span><b style={{ display: "block", fontSize: 15 }}>{o.t}</b><span className="muted small">{o.d}</span></span></button>
             ))}
 
+            <p className="small muted" style={{ marginTop: 8 }}>Estimated delivery for {method === "pickup" ? "pickup" : method + " delivery"}: <b>{estimatedDelivery(method).label}</b>.</p>
             <h2 style={{ fontSize: 21, marginTop: 30 }}>Payment</h2>
             <p className="small muted" style={{ marginTop: -6 }}>You’ll be redirected to your payment provider to complete payment securely. Your order is only confirmed once payment is verified.</p>
             <button type="button" className={`pay-opt ${provider === "paystack" ? "on" : ""}`} onClick={() => setProvider("paystack")} aria-pressed={provider === "paystack"}><CreditCard size={20} /><span><b style={{ display: "block", fontSize: 15 }}>Paystack</b><span className="muted small">Card, bank transfer &amp; USSD (Nigeria)</span></span></button>

@@ -41,6 +41,7 @@ function Inner() {
           <p className="row-between"><span className="muted">Payment ref</span><span className="small">{order.payment?.reference}</span></p>
           <p className="row-between"><span className="muted">Total</span><b>{formatNGN(order.total)}</b></p>
           <p className="row-between"><span className="muted">Deliver to</span><span className="small">{order.address?.city}, {order.address?.country}</span></p>
+          {order.shippingBreakdown?.estimateLabel && <p className="row-between"><span className="muted">Estimated delivery</span><span className="small">{order.shippingBreakdown.estimateLabel}</span></p>}
         </div>}
         <div style={{ display: "flex", gap: 10, justifyContent: "center", marginTop: 26, flexWrap: "wrap" }}>
           <Link href="/account" className="btn"><Package size={16} /> Track order</Link>
