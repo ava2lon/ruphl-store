@@ -72,11 +72,12 @@ Smoke coverage: homepage/catalogue/detail rendering, bad & good logins (buyer/se
 
 ## Deploy to Vercel
 
-1. Push the repo to GitHub and import it in Vercel (framework preset: Next.js — `vercel.json` is included).
-2. Create a Postgres database (Neon/Supabase/Vercel Postgres) and set `DATABASE_URL`; optionally run `db/schema.sql` (the app also creates the table on first use).
-3. Set `AUTH_SECRET`, `PAYSTACK_SECRET_KEY` and/or `FLUTTERWAVE_SECRET_KEY` (+ `FLUTTERWAVE_WEBHOOK_SECRET` if using Flutterwave webhooks) in Vercel → Settings → Environment Variables.
-4. In Paystack/Flutterwave dashboards, point webhooks at `https://<your-domain>/api/payments/paystack/webhook` (and `.../flutterwave/webhook`), and set success/redirect URLs to `/checkout/success`.
-5. Rotate seeded demo passwords (or set `SEED_DEMO=false` and create your admin via the database/`/api`).
+1. Push the repo to GitHub and import it in Vercel (framework preset: Next.js — `vercel.json` is included and pins `npm ci` / `npm run build` explicitly).
+2. Set **Root Directory** to the repository root (`./`) in Vercel → Settings → General — this is where `package.json`, `vercel.json`, and the `app/` directory live. If a deployment fails with "Couldn't find any pages or app directory", the Root Directory is pointing at the wrong folder; set it back to `./` and redeploy.
+3. Create a Postgres database (Neon/Supabase/Vercel Postgres) and set `DATABASE_URL`; optionally run `db/schema.sql` (the app also creates the table on first use).
+4. Set `AUTH_SECRET`, `PAYSTACK_SECRET_KEY` and/or `FLUTTERWAVE_SECRET_KEY` (+ `FLUTTERWAVE_WEBHOOK_SECRET` if using Flutterwave webhooks) in Vercel → Settings → Environment Variables.
+5. In Paystack/Flutterwave dashboards, point webhooks at `https://<your-domain>/api/payments/paystack/webhook` (and `.../flutterwave/webhook`), and set success/redirect URLs to `/checkout/success`.
+6. Rotate seeded demo passwords (or set `SEED_DEMO=false` and create your admin via the database/`/api`).
 
 ## Outstanding / production notes
 
