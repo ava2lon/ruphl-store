@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { LayoutDashboard, Package, ShoppingBag, Store as StoreIcon, Plus, Pencil, Trash2, TrendingUp, AlertTriangle, Banknote, Key, Copy, EyeOff, ExternalLink } from "lucide-react";
+import { LayoutDashboard, Package, ShoppingBag, Store as StoreIcon, Plus, Pencil, Trash2, TrendingUp, AlertTriangle, Banknote, Key, Copy, EyeOff, ExternalLink, Megaphone } from "lucide-react";
 import { useStore } from "@/components/StoreContext";
 import { formatNGN } from "@/lib/pricing";
 
@@ -18,6 +18,10 @@ export default function SellerPage() {
   const [apiKeyLoading, setApiKeyLoading] = useState(false);
   const [apiKeyName, setApiKeyName] = useState("");
   const [apiKeyScopes, setApiKeyScopes] = useState<string[]>([]);
+  const [campaigns, setCampaigns] = useState<any[]>([]);
+  const [campaignLoading, setCampaignLoading] = useState(false);
+  const [campaignForm, setCampaignForm] = useState({ name: "", type: "custom", status: "draft", startAt: "", endAt: "", discountType: "", discountValue: "", couponCode: "", minOrder: "", maxDiscount: "", usageLimit: "", targetProducts: "", targetCategories: "", budget: "" });
+  const [marketingStats, setMarketingStats] = useState<any>({ active: 0, impressions: 0, views: 0, conversions: 0 });
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const [revealedKeyId, setRevealedKeyId] = useState<string | null>(null);
 
@@ -42,6 +46,29 @@ export default function SellerPage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (tab === "api") loadApiKeys();
   }, [tab, loadApiKeys]);
+
+  const loadMarketing = useCallback(async () => {
+    setCampaignLoading(true);
+    const [r1, r2] = await Promise.all([
+      fetch("/api/seller/marketing"),
+      fetch("/api/seller/marketing/events?limit=50")
+    ]);
+    const j1 = await r1.json().catch(() => ({}));
+    const j2 = await r2.json().catch(() => ({}));
+    if (r1.ok) setCampaigns(j1.campaigns || []);
+    const events = j2.events || [];
+    setMarketingStats({
+      active: (j1.campaigns || []).filter((c: any) => c.status === "active").length,
+      impressions: events.filter((e: any) => e.eventType === "impression").length,
+      views: events.filter((e: any) => e.eventType === "view").length,
+      conversions: events.filter((e: any) => e.eventType === "purchase").length,
+    });
+    setCampaignLoading(false);
+  }, []);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (tab === "marketing") loadMarketing();
+  }, [tab, loadMarketing]);
 
   if (!user) return <main className="wrap"><div className="empty-state"><StoreIcon size={40} color="#86868b" /><h2>Sellers sign in here.</h2><p className="muted">Open a store to list products on RUPHL.</p><div style={{ display: "flex", gap: 10, justifyContent: "center", marginTop: 16 }}><Link href="/auth/login?next=/seller" className="btn">Sign in</Link><Link href="/auth/register?role=seller" className="btn btn-outline">Become a seller</Link></div></div></main>;
   if (user.role !== "SELLER" && user.role !== "ADMIN") return <main className="wrap"><div className="empty-state"><StoreIcon size={40} color="#86868b" /><h2>Seller access required.</h2><p className="muted">Create a seller account to open your store.</p><Link href="/auth/register?role=seller" className="btn" style={{ marginTop: 14 }}>Become a seller</Link></div></main>;
@@ -117,7 +144,29 @@ export default function SellerPage() {
   async function deletePromotion(id: string) { const r = await fetch(`/api/seller/promotions?id=${id}`, { method: "DELETE" }); if (r.ok) { showToast("Promotion deleted"); load(); } }
   async function saveBank(e: React.FormEvent) { e.preventDefault(); const r = await fetch("/api/seller/payout-profile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(bankForm) }); const j = await r.json().catch(() => ({})); if (!r.ok) { showToast(j.error || "Could not save bank details"); return; } showToast("Payout bank saved"); setBankForm({ bankName: "", bankCode: "", accountNumber: "", accountName: "" }); load(); }
   async function requestPayout(e: React.FormEvent) { e.preventDefault(); const amount = Math.round(Number(payoutAmount)); if (!(amount > 0)) { showToast("Enter a payout amount"); return; } const r = await fetch("/api/seller/payouts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ amount, idempotencyKey: `po_${Date.now()}_${Math.random().toString(36).slice(2, 8)}` }) }); const j = await r.json().catch(() => ({})); if (!r.ok) { showToast(j.error || "Could not request payout"); return; } showToast("Payout requested — admin review pending"); setPayoutAmount(""); load(); }
-  const side = [{ id: "overview", label: "Overview", icon: <LayoutDashboard size={17} /> }, { id: "products", label: "Products", icon: <Package size={17} /> }, { id: "orders", label: "Orders", icon: <ShoppingBag size={17} /> }, { id: "store", label: "Store profile", icon: <StoreIcon size={17} /> }, { id: "payouts", label: "Payouts", icon: <Banknote size={17} /> }, { id: "promotions", label: "Promotions", icon: <TrendingUp size={17} /> }, { id: "api", label: "API &amp; Integrations", icon: <ExternalLink size={17} /> }];
+  async function createCampaign(e: React.FormEvent) {
+    e.preventDefault();
+    const r = await fetch("/api/seller/marketing", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...campaignForm, targetProducts: campaignForm.targetProducts ? campaignForm.targetProducts.split(",").map((s: string) => s.trim()).filter(Boolean) : [], targetCategories: campaignForm.targetCategories ? campaignForm.targetCategories.split(",").map((s: string) => s.trim()).filter(Boolean) : [] })
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast(j.error || "Could not create campaign"); return; }
+    showToast("Campaign created");
+    setCampaignForm({ name: "", type: "custom", status: "draft", startAt: "", endAt: "", discountType: "", discountValue: "", couponCode: "", minOrder: "", maxDiscount: "", usageLimit: "", targetProducts: "", targetCategories: "", budget: "" });
+    loadMarketing();
+  }
+
+  async function deleteCampaign(id: string) {
+    if (!confirm("Archive this campaign? This cannot be undone.")) return;
+    const r = await fetch(`/api/seller/marketing/${id}`, { method: "DELETE" });
+    if (!r.ok) { showToast("Could not archive campaign"); return; }
+    showToast("Campaign archived");
+    loadMarketing();
+  }
+
+  const side = [{ id: "overview", label: "Overview", icon: <LayoutDashboard size={17} /> }, { id: "products", label: "Products", icon: <Package size={17} /> }, { id: "orders", label: "Orders", icon: <ShoppingBag size={17} /> }, { id: "store", label: "Store profile", icon: <StoreIcon size={17} /> }, { id: "payouts", label: "Payouts", icon: <Banknote size={17} /> }, { id: "promotions", label: "Promotions", icon: <TrendingUp size={17} /> }, { id: "marketing", label: "Marketing", icon: <Megaphone size={17} /> }, { id: "api", label: "API &amp; Integrations", icon: <ExternalLink size={17} /> }];
   return (
     <div className="dash">
       <aside className="dash-side">
@@ -236,6 +285,50 @@ export default function SellerPage() {
             {(data.promotions || []).length === 0 ? <p className="muted small">No promotions yet.</p> : <table className="tbl"><thead><tr><th>Code</th><th>Discount</th><th>Scope</th><th>Used</th><th></th></tr></thead><tbody>
               {data.promotions.map((c: any) => <tr key={c.id}><td><b>{c.code}</b></td><td>{c.type === "fixed" ? formatNGN(c.value) : `${c.value}%`}</td><td className="small">{c.scopeCategory ? `Category: ${c.scopeCategory}` : "Whole store"}</td><td>{c.usedCount || 0}</td><td><button className="icon-btn" aria-label={`Delete ${c.code}`} onClick={() => deletePromotion(c.id)}><Trash2 size={16} /></button></td></tr>)}
             </tbody></table>}
+          </div>
+        </>}
+        {tab === "marketing" && <>
+          <h1 style={{ fontSize: 28, margin: "0 0 8px" }}>Marketing Centre</h1><p className="muted" style={{ marginTop: 0 }}>Run campaigns, promotions and track product performance. All data is isolated to your store.</p>
+          <div className="stats">
+            <div className="stat"><span className="label">Active campaigns</span><div className="value">{marketingStats.active}</div><div className="sub">Currently running</div></div>
+            <div className="stat"><span className="label">Impressions</span><div className="value">{marketingStats.impressions}</div><div className="sub">Campaign-influenced impressions</div></div>
+            <div className="stat"><span className="label">Product views</span><div className="value">{marketingStats.views}</div><div className="sub">Campaign-influenced views</div></div>
+            <div className="stat"><span className="label">Conversions</span><div className="value">{marketingStats.conversions}</div><div className="sub">Campaign-attributed purchases</div></div>
+          </div>
+          <div className="panel" style={{ marginTop: 16 }}>
+            <h3 style={{ marginTop: 0, marginBottom: 12, fontSize: 17, display: "flex", gap: 8, alignItems: "center" }}><Megaphone size={18} /> Create campaign</h3>
+            <form onSubmit={createCampaign} style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, alignItems: "end" }}>
+              <div className="field-block"><label>Campaign name</label><input className="input" value={campaignForm.name} onChange={e => setCampaignForm({ ...campaignForm, name: e.target.value })} required /></div>
+              <div className="field-block"><label>Type</label><select className="input" value={campaignForm.type} onChange={e => setCampaignForm({ ...campaignForm, type: e.target.value as any })}>
+                <option value="custom">Custom</option><option value="flash_sale">Flash sale</option><option value="discount">Discount</option><option value="seasonal">Seasonal</option><option value="product_promo">Product promotion</option></select></div>
+              <div className="field-block"><label>Status</label><select className="input" value={campaignForm.status} onChange={e => setCampaignForm({ ...campaignForm, status: e.target.value as any })}>
+                <option value="draft">Draft</option><option value="scheduled">Scheduled</option><option value="active">Active</option></select></div>
+              <div className="field-block"><label>Discount type</label><select className="input" value={campaignForm.discountType} onChange={e => setCampaignForm({ ...campaignForm, discountType: e.target.value as any })}>
+                <option value="">None</option><option value="percent">Percentage</option><option value="fixed">Fixed amount</option></select></div>
+              <div className="field-block"><label>Discount value</label><input className="input" type="number" value={campaignForm.discountValue} onChange={e => setCampaignForm({ ...campaignForm, discountValue: e.target.value })} /></div>
+              <div className="field-block"><label>Coupon code (optional)</label><input className="input" value={campaignForm.couponCode} onChange={e => setCampaignForm({ ...campaignForm, couponCode: e.target.value })} placeholder="SUMMER20" /></div>
+              <div className="field-block"><label>Start date</label><input className="input" type="datetime-local" value={campaignForm.startAt} onChange={e => setCampaignForm({ ...campaignForm, startAt: e.target.value })} /></div>
+              <div className="field-block"><label>End date</label><input className="input" type="datetime-local" value={campaignForm.endAt} onChange={e => setCampaignForm({ ...campaignForm, endAt: e.target.value })} /></div>
+              <div className="field-block"><label>Target products (IDs, comma separated)</label><input className="input" value={campaignForm.targetProducts} onChange={e => setCampaignForm({ ...campaignForm, targetProducts: e.target.value })} placeholder="prod_1, prod_2" /></div>
+              <div className="field-block"><label>Target categories (comma separated)</label><input className="input" value={campaignForm.targetCategories} onChange={e => setCampaignForm({ ...campaignForm, targetCategories: e.target.value })} placeholder="phones, laptops" /></div>
+              <div style={{ gridColumn: "1 / -1", display: "flex", gap: 10, marginTop: 6 }}><button className="btn" type="submit">Create campaign</button><button className="btn btn-outline" type="button" onClick={() => setCampaignForm({ name: "", type: "custom", status: "draft", startAt: "", endAt: "", discountType: "", discountValue: "", couponCode: "", minOrder: "", maxDiscount: "", usageLimit: "", targetProducts: "", targetCategories: "", budget: "" })}>Reset</button></div>
+            </form>
+          </div>
+          <div className="panel" style={{ marginTop: 16 }}>
+            <h3 style={{ marginTop: 0, marginBottom: 10, fontSize: 17 }}>Your campaigns</h3>
+            {campaignLoading ? <div className="skel" style={{ height: 200 }} /> : campaigns.length === 0 ? <p className="muted small">No campaigns yet. Create your first campaign to promote your products.</p> : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {campaigns.map((c: any) => (
+                  <div key={c.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "1px solid var(--line-soft)" }}>
+                    <div>
+                      <div style={{ display: "flex", gap: 8, alignItems: "center" }}><b style={{ fontSize: 14 }}>{c.name}</b><span className={`pill ${c.status === "active" ? "green" : c.status === "scheduled" ? "blue" : c.status === "draft" ? "orange" : "grey"}`} style={{ fontSize: 11, padding: "2px 8px" }}>{String(c.status).replaceAll("_", " ")}</span></div>
+                      <div className="muted small">{c.type} · {c.couponCode ? "Coupon: " + c.couponCode : "—"}{c.discountType ? ` · ${c.discountType} ${c.discountValue}%` : ""}</div>
+                    </div>
+                    <div style={{ display: "flex", gap: 6 }}><button onClick={() => deleteCampaign(c.id)} className="icon-btn" style={{ color: "var(--red)" }} title="Archive">🗑</button></div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </>}
         {tab === "api" && <>
