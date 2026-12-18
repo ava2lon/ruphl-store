@@ -49,3 +49,32 @@ export async function uniqueSlug(name: string, products: any[]) {
   while (products.some((p: any) => p.slug === slug)) slug = base + "-" + uid("").slice(0, 6);
   return slug;
 }
+
+// ---- Restricted product policy ----
+// Products matching prohibited terms or categories are rejected automatically.
+// Sellers cannot list these via any channel; admins can still remove flagged items.
+const RESTRICTED_CATEGORIES = new Set(["weapons", "drugs", "tobacco", "adult"]);
+const RESTRICTED_TERMS = [
+  "counterfeit", "replica", "fake", "knockoff", "stolen", "unlicensed",
+  "prescription", "controlled", "narcotic", "weapon", "gun", "firearm",
+  "ammunition", "explosive", "tobacco", "cigarette", "vape", "e-cigarette"
+];
+
+export function isRestrictedProduct(product: any): string | null {
+  const text = [
+    product.name, product.brand, product.tagline, product.description,
+    product.category
+  ].filter(Boolean).join(" ").toLowerCase();
+
+  for (const term of RESTRICTED_TERMS) {
+    if (text.includes(term)) {
+      return `Product contains restricted term: "${term}"`;
+    }
+  }
+
+  if (product.category && RESTRICTED_CATEGORIES.has(String(product.category).toLowerCase())) {
+    return `Product category "${product.category}" is restricted.`;
+  }
+
+  return null;
+}

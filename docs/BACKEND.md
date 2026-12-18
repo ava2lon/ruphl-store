@@ -85,7 +85,7 @@ audit trail in the API payload. All actions are authorized and audited.
 
 DB-backed products: name, unique slug, brand, category, price + compare-at,
 images, variants (label/colour/modifier/SKU/stock), specs, featured/new,
-seller, status (`DRAFT → PENDING_REVIEW → ACTIVE`, admin-moderated).
+seller, status (DRAFT → ACTIVE via API key; PENDING_REVIEW via manual dashboard).
 Updates are whitelist-sanitized (`lib/products.ts` — no mass assignment;
 sellers cannot set featured/seller ownership). Stock is floored at zero,
 validated at cart/order time, decremented only when payment is verified,

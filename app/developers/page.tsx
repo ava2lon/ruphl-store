@@ -197,8 +197,7 @@ export default function DevelopersPage() {
   }`}</code></pre>
         </div>
         <p style={{ color: "var(--muted)", fontSize: 14, marginBottom: 24 }}>
-          New products enter <code>PENDING_REVIEW</code> status and must be approved by a RUPHL admin before
-          they appear publicly. Sellers cannot approve their own products.
+          Products created via authenticated seller API keys are published automatically to the marketplace. Manual dashboard submissions require admin approval.
         </p>
 
         <h3 style={{ fontSize: 18, margin: "24px 0 10px", fontWeight: 600 }}>Example: Update inventory</h3>
@@ -346,7 +345,7 @@ const valid = crypto.timingSafeEqual(
               <td style={{ padding: "10px 0", fontFamily: "ui-monospace, monospace", fontWeight: 600 }}>POST</td>
               <td style={{ padding: "10px 0" }}>/products</td>
               <td style={{ padding: "10px 0", fontFamily: "ui-monospace, monospace" }}>products:write</td>
-              <td style={{ padding: "10px 0" }}>Create a product (enters PENDING_REVIEW).</td>
+              <td style={{ padding: "10px 0" }}>Create a product (published immediately via authenticated API key).</td>
             </tr>
             <tr style={{ borderBottom: "1px solid var(--line-soft)" }}>
               <td style={{ padding: "10px 0", fontFamily: "ui-monospace, monospace", fontWeight: 600 }}>GET</td>
@@ -448,7 +447,7 @@ Response:
     "slug": "iphone-15-pro",
     "sellerId": "s_xyz789",
     "name": "iPhone 15 Pro",
-    "status": "PENDING_REVIEW",
+    "status": "ACTIVE",
     "createdAt": "2026-12-16T..."
   }
 }`}</code></pre>
@@ -574,7 +573,7 @@ Response:
           <dt style={{ fontWeight: 600, color: "var(--ink)", margin: "16px 0 6px" }}>Can I have multiple API keys?</dt>
           <dd style={{ margin: "0 0 12px" }}>Yes. Generate separate keys for different integrations (e.g. one for n8n, one for a custom script). Each key can have different scopes.</dd>
           <dt style={{ fontWeight: 600, color: "var(--ink)", margin: "16px 0 6px" }}>Can I approve my own products?</dt>
-          <dd style={{ margin: "0 0 12px" }}>No. New products enter `PENDING_REVIEW` and must be approved by a RUPHL administrator.</dd>
+          <dd style={{ margin: "0 0 12px" }}>Yes. Products created via authenticated seller API keys are published immediately. Manual dashboard submissions require admin approval.</dd>
           <dt style={{ fontWeight: 600, color: "var(--ink)", margin: "16px 0 6px" }}>Can a seller key access another seller&apos;s data?</dt>
           <dd style={{ margin: "0 0 12px" }}>No. Every request is scoped to the key&apos;s seller. Cross-seller access is rejected at the database level.</dd>
           <dt style={{ fontWeight: 600, color: "var(--ink)", margin: "16px 0 6px" }}>What happens if I lose my key?</dt>

@@ -1,7 +1,7 @@
 import { dbAll, dbGet, dbPut } from "@/lib/db";
 import { ensureSeed, getSellerForUser, enrichProduct } from "@/lib/data";
 import { authenticateV1Request, apiErr, apiOk, addRateLimitHeaders } from "@/lib/api-v1";
-import { cleanProduct } from "@/lib/products";
+import { cleanProduct, isRestrictedProduct } from "@/lib/products";
 import { audit } from "@/lib/audit";
 import { recordMovement } from "@/lib/inventory";
 import { checkIdempotency, saveIdempotency } from "@/lib/api-auth";
@@ -52,6 +52,8 @@ export async function POST(req: Request) {
     const body = await req.json();
     const cleaned = cleanProduct(body);
     if (!cleaned) return apiErr("Invalid product data.", 400);
+    const restricted = isRestrictedProduct(cleaned);
+    if (restricted) return apiErr(restricted, 400);
 
     const validImages = cleaned.images.filter((u: string) => u.startsWith("https://") || u.startsWith("data:image/"));
     if (validImages.length === 0) return apiErr("At least one valid product image is required.", 400);
@@ -66,7 +68,7 @@ export async function POST(req: Request) {
       slug,
       sellerId: auth.sellerId,
       ...cleaned,
-      status: "PENDING_REVIEW",
+      status: "ACTIVE",
       featured: false,
       isNew: true,
       createdAt: now,
