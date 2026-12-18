@@ -38,7 +38,7 @@ export default function AdminPage() {
     const ar = await fetch(`/api/admin/analytics?${qs}`); const aj = await ar.json().catch(() => ({})); if (ar.ok) setAnalytics(aj);
   }
   useEffect(() => { if (tab === "finance" && !fin) loadFinance(); }, [tab]); // eslint-disable-line
-  if (!user) return <main className="wrap"><div className="empty-state"><SettingsIcon size={40} color="#86868b" /><h2>Admin sign-in required.</h2><Link href="/auth/login?next=/admin" className="btn" style={{ marginTop: 14 }}>Sign in</Link></div></main>;
+  if (!user) return <main className="wrap"><div className="empty-state"><SettingsIcon size={40} color="#86868b" /><h2>Admin sign-in required.</h2><Link href="/admin/login?next=/admin" className="btn" style={{ marginTop: 14 }}>Sign in</Link></div></main>;
   if (user.role !== "ADMIN") return <main className="wrap"><div className="empty-state"><h2>Admins only.</h2><p className="muted">Your account ({user.email}) doesn’t have admin access.</p></div></main>;
   if (error) return <main className="wrap"><div className="empty-state"><h2>{error}</h2></div></main>;
   if (!data) return <main className="wrap-wide" style={{ padding: 40 }}><div className="skel" style={{ height: 320 }} /></main>;

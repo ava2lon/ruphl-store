@@ -23,9 +23,8 @@ export function verifyToken(token: string) {
     return p.exp > Date.now() ? p : null;
   } catch { return null; }
 }
-export async function setSession(userId: string) {
-  const u = await dbGet("users", userId);
-  const token = signToken({ sub: userId, role: u?.role, email: u?.email });
+export async function setSession(userId: string, role?: string, email?: string) {
+  const token = signToken({ sub: userId, role: role || "USER", email: email || "" });
   (await cookies()).set("ruphl_session", token, { httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 7, secure: process.env.NODE_ENV === "production" });
 }
 export async function clearSession() { (await cookies()).delete("ruphl_session"); }
@@ -33,6 +32,10 @@ export async function getSessionUser() {
   await ensureSeed();
   const token = (await cookies()).get("ruphl_session")?.value; if (!token) return null;
   const p = verifyToken(token); if (!p) return null;
+  // For env-based admin, the user ID might not exist in DB; return token payload directly
+  if (p.sub.startsWith("admin_env_")) {
+    return { id: p.sub, role: p.role, email: p.email, name: "Administrator" };
+  }
   const u = await dbGet("users", p.sub); return u ? publicUser(u) : null;
 }
 export async function getGuestId(): Promise<string> {
