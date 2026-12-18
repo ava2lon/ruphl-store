@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Pool } from "pg";
 
 export type Rec = Record<string, any>;
-export const COLLECTIONS = ["users", "sellers", "products", "orders", "reviews", "categories", "settings", "carts", "payments", "webhook_events", "inventory_movements", "audit_logs", "tokens", "coupons", "refunds", "payouts", "notifications", "commission_records", "loyalty_txns", "support_tickets", "events", "collections", "api_keys", "webhook_endpoints", "webhook_deliveries", "rate_limit_buckets", "idempotency_keys", "marketing_campaigns", "marketing_events", "social_shares", "affiliate_links", "abandoned_cart_recovery", "retention_campaigns"] as const;
+export const COLLECTIONS = ["users", "sellers", "products", "orders", "reviews", "categories", "settings", "carts", "payments", "webhook_events", "inventory_movements", "audit_logs", "tokens", "coupons", "refunds", "payouts", "notifications", "commission_records", "loyalty_txns", "support_tickets", "events", "collections", "api_keys", "webhook_endpoints", "webhook_deliveries", "rate_limit_buckets", "idempotency_keys", "marketing_campaigns", "marketing_events", "social_shares", "affiliate_links", "abandoned_cart_recovery", "retention_campaigns", "promotions", "promotion_redemptions", "customer_segments", "seo_settings", "affiliate_programs", "affiliate_conversions", "marketing_activities"] as const;
 export type Collection = (typeof COLLECTIONS)[number];
 function assertCol(c: string): Collection { if (!(COLLECTIONS as readonly string[]).includes(c)) throw new Error("Unknown collection " + c); return c as Collection; }
 

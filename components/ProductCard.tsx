@@ -19,6 +19,7 @@ export default function ProductCard({ p }: { p: any }) {
       <div className="imgwrap">
         <Link href={`/store/${p.slug}`} aria-label={p.name}><img src={sized(p.images?.[0], 800)} alt={p.name} loading="lazy" decoding="async" /></Link>
         {discount > 0 && <span className="badge badge-sale">Save {formatNGN(p.compareAt - p.price)}</span>}
+        {p.activePromotion && <span className="badge badge-promo">Promo{' '}{p.activePromotion.discountType === "percent" ? p.activePromotion.value + '%' : ''}</span>}
         <button className={`wish-btn ${saved ? "active" : ""}`} aria-label={saved ? "Remove from wishlist" : "Save to wishlist"} onClick={() => toggleWish(p.id)}><Heart size={17} fill={saved ? "currentColor" : "none"} /></button>
       </div>
       <div className="p-info">

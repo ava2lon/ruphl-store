@@ -1,5 +1,6 @@
 import { dbAll, dbGet, dbPut } from "@/lib/db";
-import { ensureSeed, getCart, clearCart, getSettings, couponDiscount, redeemCoupon } from "@/lib/data";
+import { cookies } from "next/headers";
+import { ensureSeed, getCart, clearCart, getSettings, couponDiscount, redeemCoupon, applyPromotion, redeemPromotion, getPromotionByCode } from "@/lib/data";
 import { audit } from "@/lib/audit";
 import { getSessionUser, getGuestId } from "@/lib/auth";
 import { err, ok, body } from "@/lib/api";
@@ -52,9 +53,27 @@ export async function POST(req: Request) {
   }
   const subtotal = items.reduce((s: number, i: any) => s + i.price * i.qty, 0);
   const couponCode = String(b.couponCode || "").trim().toUpperCase();
-  const cd = await couponDiscount(couponCode, subtotal, { items, userId: user?.id });
-  if (cd.error) return err(cd.error);
-  const discount = cd.discount || 0;
+  const promotionCode = String(b.promotionCode || "").trim().toUpperCase();
+  let discount = 0;
+  let cd: any;
+  let appliedCode: string | undefined;
+  let promotion: any = null;
+  let promotionDiscountByItem: any[] = [];
+  if (promotionCode) {
+    const promo = await getPromotionByCode(promotionCode);
+    if (!promo) return err("Promotion code is not valid.", 400);
+    const ad = await applyPromotion(promo, subtotal, items, { userId: user?.id });
+    if (ad.error) return err(ad.error, 400);
+    discount = ad.discount;
+    appliedCode = promo.code;
+    promotion = promo;
+    promotionDiscountByItem = ad.discountByItem || [];
+  } else if (couponCode) {
+    cd = await couponDiscount(couponCode, subtotal, { items, userId: user?.id });
+    if (cd.error) return err(cd.error);
+    discount = cd.discount || 0;
+    appliedCode = cd.coupon ? cd.coupon.code : undefined;
+  }
   // Loyalty redemption: validated server-side against the ledger balance.
   const settings0 = await getSettings();
   const lcfg = loyaltyConfig(settings0);
@@ -76,7 +95,7 @@ export async function POST(req: Request) {
   const id = uid("ord");
   const order: any = {
     id, userId: user?.id || ("guest:" + email), userName: user?.name || addr.fullName, email,
-    items, subtotal, discount, couponCode: discount ? couponCode : undefined, pointsDiscount, loyaltyPointsSpent: pointsToRedeem, shipping, total: subtotal - discount - pointsDiscount + shipping, currency: "NGN", status: "PENDING_PAYMENT",
+    items, subtotal, discount, couponCode: discount && couponCode ? couponCode : undefined, promotionCode: discount && promotionCode ? appliedCode : undefined, promotionId: promotion?.id, promotionDiscount: discount && promotion ? discount : undefined, promotionDiscountByItem: promotion && promotionDiscountByItem.length ? promotionDiscountByItem : undefined, pointsDiscount, loyaltyPointsSpent: pointsToRedeem, shipping, total: subtotal - discount - pointsDiscount + shipping, currency: "NGN", status: "PENDING_PAYMENT",
     suborders: buildSuborders(items, settings), shipments: [], idempotencyKey: idemKey || undefined, refundedTotal: 0,
     shippingBreakdown: { method, fee: shipping, freeShipping, estimatedFrom: estimate.from, estimatedTo: estimate.to, estimateLabel: estimate.label },
     shippingMethod: method, address: { fullName: addr.fullName, phone: addr.phone || "", line1: addr.line1, line2: addr.line2 || "", city: addr.city, state: addr.state || "", country: addr.country || "Nigeria" },
@@ -84,11 +103,37 @@ export async function POST(req: Request) {
     tracking: "Not shipped yet", timeline: [{ status: "PENDING_PAYMENT", at: new Date().toISOString(), note: "Order created — awaiting payment" }], createdAt: new Date().toISOString(),
   };
   await dbPut("orders", id, order);
-  await redeemCoupon(cd.coupon);
+  if (cd?.coupon) await redeemCoupon(cd.coupon);
+  if (promotion) await redeemPromotion(promotion, id, user?.id || "", discount);
   if (pointsToRedeem > 0 && user) await spendForOrder(user.id, pointsToRedeem, id, settings);
   await recordEvent({ type: "checkout_start", userId: user?.id || "", sessionId: "" }).catch(() => {});
   await audit(user?.id || null, user?.role, "order.created", "order", id, { total: order.total, discount, sellers: order.suborders.map((g: any) => g.sellerId) });
   await notifyOrderEvent(order, "order_confirmation", `Order ${id.slice(0, 12)}… created — awaiting payment`, `Order ${id} totals NGN ${order.total.toLocaleString("en-NG")}${discount ? ` (including your NGN ${discount.toLocaleString("en-NG")} coupon discount)` : ""}. Complete payment to confirm; sellers are notified as soon as payment is verified.`, { emailBuyer: true, notifySellers: true });
+  // Affiliate attribution: buyers who arrived via an affiliate tracking link
+  // (ruphl_ref cookie set by /r/<slug>) have their sale attributed pending
+  // seller approval after payment is verified.
+  try {
+    const cookie = (await cookies()).get("ruphl_ref")?.value;
+    if (cookie) {
+      const ref = JSON.parse(cookie);
+      const link = (await dbAll("affiliate_links")).find((l: any) => l.code === ref.code && l.is_active !== false && (!l.expires_at || new Date(l.expires_at).getTime() > Date.now()));
+      const program = link ? (await dbAll("affiliate_programs")).find((p: any) => p.id === link.program_id) : null;
+      if (link && program && ref.ts && Date.now() - Number(ref.ts) < Number(program.cookie_days || 30) * 86400000) {
+        const myItems = order.items.filter((i: any) => i.sellerId === link.sellerId);
+        if (myItems.length) {
+          const attributedKobo = myItems.reduce((s: number, i: any) => s + i.price * i.qty, 0);
+          const commissionKobo = Math.round(attributedKobo * (Number(program.commission_percent || 0) / 100)) + Math.round(Number(program.commission_kobo_flat || 0));
+          await dbPut("affiliate_conversions", uid("afc"), {
+            id: uid("afc"), linkId: link.id, orderId: id, sellerId: link.sellerId,
+            attributedKobo, commission_kobo: commissionKobo, status: "pending",
+            created_at: new Date().toISOString()
+          });
+          await dbPut("affiliate_links", link.id, { ...link, conversions: (link.conversions || 0) + 1, updated_at: new Date().toISOString() });
+        }
+      }
+    }
+  } catch { /* attribution must never block checkout */ }
+
   await clearCart(key);
   return ok({ order }, 201);
 }

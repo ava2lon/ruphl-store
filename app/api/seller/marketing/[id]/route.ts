@@ -3,6 +3,7 @@ import { ensureSeed, getSellerForUser } from "@/lib/data";
 import { getSessionUser } from "@/lib/auth";
 import { err, ok, body } from "@/lib/api";
 import { audit } from "@/lib/audit";
+import { dispatchWebhook } from "@/lib/webhooks";
 
 async function mySeller() {
   const user = await getSessionUser();
@@ -53,6 +54,13 @@ export async function PATCH(req: Request) {
   if (merged.status === "active" && !merged.startAt) merged.startAt = new Date().toISOString();
   await dbPut("marketing_campaigns", id, merged);
   await audit(a.user.id, a.user.role, "seller.campaign_updated", "marketing_campaign", id, { changes: b });
+  if (merged.status !== existing.status) {
+    if (merged.status === "active") {
+      await dispatchWebhook("campaign.created", { campaign: merged, sellerId: a.seller.id }, a.seller.id);
+    } else if (merged.status === "completed") {
+      await dispatchWebhook("campaign.completed", { campaign: merged, sellerId: a.seller.id }, a.seller.id);
+    }
+  }
   return ok({ campaign: merged });
 }
 

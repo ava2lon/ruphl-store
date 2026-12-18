@@ -1,6 +1,6 @@
 import { dbAll, dbGet, dbPut, type Rec } from "./db";
 import { earnForPaidOrder } from "./loyalty";
-import { shippingFor, formatNGN } from "./pricing";
+import { shippingFor, formatNGN, uid } from "./pricing";
 import { recordMovement } from "./inventory";
 import { recordCommissionsForOrder } from "./finance";
 import { notifyOrderEvent } from "./notify";
@@ -145,6 +145,175 @@ export async function markOrderPaid(order: any, provider: string, reference: str
 
   return updated;
 }
+
+// ---------- Promotion engine (seller marketing centre) ----------
+// Server-side discount calculation and validation. Promotions live in the
+// "promotions" JSONB collection; every promotion is scoped to one seller.
+
+export async function listPromotionsForSeller(sellerId: string, opts: { activeOnly?: boolean } = {}) {
+  await ensureSeed();
+  const now = Date.now();
+  let list = (await dbAll("promotions")).filter((p: any) => p.sellerId === sellerId);
+  if (opts.activeOnly) {
+    list = list.filter((p: any) => p.is_active !== false
+      && (!p.starts_at || new Date(p.starts_at).getTime() <= now)
+      && (!p.ends_at || new Date(p.ends_at).getTime() >= now));
+  }
+  return list.sort((a: any, b: any) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+}
+
+export async function getPromotion(id: string) {
+  await ensureSeed();
+  return (await dbAll("promotions")).find((p: any) => p.id === id) || null;
+}
+
+export async function getPromotionByCode(code: string) {
+  await ensureSeed();
+  const clean = String(code || "").trim().toUpperCase();
+  return (await dbAll("promotions")).find((p: any) => String(p.code).toUpperCase() === clean) || null;
+}
+
+/** Public-facing promotion validation (storefront / bag preview). Never reveals seller-internal limits beyond what the code itself states. */
+export async function validatePromotion(code: string, opts: { sellerId?: string; userId?: string } = {}) {
+  const clean = String(code || "").trim().toUpperCase();
+  if (!clean) return { ok: false, error: "Enter a promotion code." };
+  const now = Date.now();
+  const c = (await dbAll("promotions")).find((x: any) => String(x.code).toUpperCase() === clean && x.is_active !== false && (!opts.sellerId || x.sellerId === opts.sellerId));
+  if (!c) return { ok: false, error: "Promotion code is not valid." };
+  if (c.starts_at && now < new Date(c.starts_at).getTime()) return { ok: false, error: "This promotion has not started yet." };
+  if (c.ends_at && now > new Date(c.ends_at).getTime()) return { ok: false, error: "This promotion has expired." };
+  if (c.usage_limit && (c.redeemed_count || 0) >= Number(c.usage_limit)) return { ok: false, error: "This promotion has reached its usage limit." };
+  return { ok: true, promotion: c };
+}
+
+function promotionMatchesScope(p: any, item: any): boolean {
+  if (p.scope_category && String(item.category || "") !== String(p.scope_category)) return false;
+  if (Array.isArray(p.scope_product_ids) && p.scope_product_ids.length && !p.scope_product_ids.includes(String(item.productId || ""))) return false;
+  return true;
+}
+
+/**
+ * Server-side discount calculation for a promotion.
+ * Returns the discount in kobo plus a per-item breakdown (used for BOGO free units).
+ * All validation happens here; the client is never trusted.
+ */
+export async function applyPromotion(promotion: any, subtotal: number, items: any[], opts: { userId?: string } = {}): Promise<{ discount: number; promotion?: any; error?: string; eligibleSubtotal?: number; discountByItem: { productId: string; variantId: string; kobo: number }[] }> {
+  const result: any = { discount: 0, discountByItem: [], eligibleSubtotal: subtotal };
+  if (!promotion) return result;
+  if (promotion.is_active === false) { result.error = "This promotion is not active."; return result; }
+  const now = Date.now();
+  if (promotion.starts_at && now < new Date(promotion.starts_at).getTime()) { result.error = "This promotion has not started yet."; return result; }
+  if (promotion.ends_at && now > new Date(promotion.ends_at).getTime()) { result.error = "This promotion has expired."; return result; }
+  if (promotion.usage_limit && (promotion.redeemed_count || 0) >= Number(promotion.usage_limit)) { result.error = "This promotion has reached its usage limit."; return result; }
+  if (promotion.min_order_kobo && subtotal < Number(promotion.min_order_kobo)) { result.error = "This promotion requires a minimum order of " + formatNGN(Number(promotion.min_order_kobo)) + "."; return result; }
+
+  const scoped = (items || []).filter((i: any) => promotionMatchesScope(promotion, i));
+  const eligibleSubtotal = scoped.reduce((s: number, i: any) => s + Math.round(Number(i.price || 0)) * Math.max(1, Math.round(Number(i.qty || 0))), 0);
+  result.eligibleSubtotal = eligibleSubtotal;
+  if (eligibleSubtotal <= 0) { result.error = "This promotion does not apply to the items in your bag."; return result; }
+
+  if (opts.userId) {
+    const userOrders = (await dbAll("orders")).filter((o: any) => o.userId === opts.userId);
+    const paidUserOrders = userOrders.filter((o: any) => ["PROCESSING", "SHIPPED", "OUT_FOR_DELIVERY", "DELIVERED", "PAID", "PARTIALLY_REFUNDED"].includes(o.status));
+    if (promotion.first_order_only && paidUserOrders.length > 0) { result.error = "This promotion is for first orders only."; return result; }
+    if (promotion.per_user_limit) {
+      const usedByUser = userOrders.filter((o: any) => String(o.promotionCode || "").toUpperCase() === String(promotion.code).toUpperCase()).length;
+      if (usedByUser >= Number(promotion.per_user_limit)) { result.error = "You have already used this promotion."; return result; }
+    }
+  }
+
+  const type = promotion.type;
+  let raw = 0;
+  if (type === "percent" || type === "flash_sale") {
+    raw = Math.round(eligibleSubtotal * (Number(promotion.value || 0) / 100));
+  } else if (type === "fixed" || type === "minimum_order") {
+    raw = Math.min(Number(promotion.value || 0), eligibleSubtotal);
+  } else if (type === "bogo") {
+    const buy = Math.max(1, Math.round(Number(promotion.value || 1)));
+    const get = Math.max(0, Math.round(Number(promotion.value2 || 0)));
+    if (get > 0) {
+      const groups = new Map<string, any[]>();
+      for (const it of scoped) {
+        const key = String(it.productId) + "|" + String(it.variantId);
+        let g = groups.get(key);
+        if (!g) { g = []; groups.set(key, g); }
+        for (let n = 0; n < Math.max(1, Math.round(Number(it.qty || 0))); n++) g.push(it);
+      }
+      for (const g of groups.values()) {
+        g.sort((a: any, b: any) => Math.round(Number(a.price || 0)) - Math.round(Number(b.price || 0)));
+        const free = Math.floor(g.length / buy) * get;
+        for (let n = 0; n < free && n < g.length; n++) {
+          const it = g[n];
+          const kobo = Math.round(Number(it.price || 0));
+          result.discountByItem.push({ productId: String(it.productId), variantId: String(it.variantId), kobo });
+          raw += kobo;
+        }
+      }
+    }
+  } else if (type === "bundle") {
+    const threshold = Math.max(1, Math.round(Number(promotion.value || 1)));
+    const pct = Number(promotion.value2 || 0);
+    const scopedQty = scoped.reduce((s: number, i: any) => s + Math.max(1, Math.round(Number(i.qty || 0))), 0);
+    if (scopedQty >= threshold && pct > 0) raw = Math.round(eligibleSubtotal * pct / 100);
+  }
+
+  const capped = promotion.max_discount_kobo ? Math.min(raw, Number(promotion.max_discount_kobo)) : raw;
+  const discount = Math.max(0, Math.min(capped, eligibleSubtotal));
+  return { discount, promotion, eligibleSubtotal, discountByItem: result.discountByItem };
+}
+
+export async function redeemPromotion(promotion: any, orderId: string, userId: string, discountKobo: number) {
+  if (!promotion) return;
+  await dbPut("promotions", promotion.id, { ...promotion, redeemed_count: (promotion.redeemed_count || 0) + 1 });
+  await dbPut("promotion_redemptions", uid("pr"), {
+    id: uid("pr"), promotionId: promotion.id, orderId, userId: userId || "",
+    discountKobo: Math.max(0, Math.round(Number(discountKobo) || 0)),
+    createdAt: new Date().toISOString()
+  });
+}
+
+/** Validate a proposed promotion before create/update. Returns { ok } or { error }. */
+type PromotionInput = { ok: true; code: string; type: string; value: number; value2: number; startsAt: string | null; endsAt: string | null; minOrder: number | null; maxDiscount: number | null; usageLimit: number | null; perUserLimit: number | null; firstOrderOnly: boolean; scopeCategory: string | null; scopeProductIds: string[]; isActive: boolean } | { error: string };
+export async function validatePromotionInput(b: any, sellerId: string, existing?: any): Promise<PromotionInput> {
+  const code = String(b.code || "").trim().toUpperCase().replace(/s+/g, "-");
+  if (!code || code.length < 3) return { error: "Enter a code (3+ characters)." };
+  const type = ["percent", "fixed", "bogo", "bundle", "minimum_order", "flash_sale"].includes(b.type) ? b.type : "percent";
+  const value = Math.round(Number(b.value || 0));
+  if (!(value > 0)) return { error: "Enter a valid discount value." };
+  if (type === "percent" && (value > 90 || value < 1)) return { error: "Percent discount must be between 1 and 90." };
+  if (type === "bogo" && !(Math.round(Number(b.value2 || 0)) > 0)) return { error: "Buy-one-get-one requires a free quantity." };
+  if (type === "bundle" && !(Math.round(Number(b.value2 || 0)) > 0)) return { error: "Bundle discounts require a bundle discount percentage." };
+  const startsAt = b.startsAt || null;
+  const endsAt = b.endsAt || null;
+  if (startsAt && endsAt && new Date(endsAt).getTime() <= new Date(startsAt).getTime()) return { error: "Expiry date must be after the start date." };
+  if (endsAt && new Date(endsAt).getTime() <= Date.now()) return { error: "Expiry date must be in the future." };
+  const minOrder = b.minOrder ? Math.round(Number(b.minOrder)) : null;
+  const maxDiscount = b.maxDiscount ? Math.round(Number(b.maxDiscount)) : null;
+  const usageLimit = b.usageLimit ? Math.round(Number(b.usageLimit)) : null;
+  const perUserLimit = b.perUserLimit ? Math.round(Number(b.perUserLimit)) : null;
+  const scopeCategory = b.scopeCategory ? String(b.scopeCategory) : null;
+  const scopeProductIds = Array.isArray(b.scopeProductIds) ? b.scopeProductIds.map(String).slice(0, 200) : [];
+
+  const all = await dbAll("promotions");
+  const dup = all.find((x: any) => x.sellerId === sellerId && String(x.code).toUpperCase() === code && x.id !== (existing?.id || ""));
+  if (dup) return { error: "A promotion with this code already exists." };
+
+  // Conflict prevention: a seller cannot run overlapping flash sales on the same product.
+  if (type === "flash_sale") {
+    for (const x of all) {
+      if (x.sellerId !== sellerId || x.type !== "flash_sale" || x.id === (existing?.id || "")) continue;
+      if (!startsAt || !endsAt || !x.starts_at || !x.ends_at) continue;
+      const aStart = new Date(startsAt).getTime(), aEnd = new Date(endsAt).getTime();
+      const bStart = new Date(x.starts_at).getTime(), bEnd = new Date(x.ends_at).getTime();
+      const overlap = aStart < bEnd && bStart < aEnd;
+      const sharedProduct = scopeProductIds.some((id: string) => (Array.isArray(x.scope_product_ids) && x.scope_product_ids.includes(id)));
+      if (overlap && sharedProduct) return { error: "This flash sale overlaps an active flash sale on the same product." };
+    }
+  }
+
+  return { ok: true, code, type, value, value2: Math.round(Number(b.value2 || 0)), startsAt, endsAt, minOrder, maxDiscount, usageLimit, perUserLimit, firstOrderOnly: Boolean(b.firstOrderOnly), scopeCategory, scopeProductIds, isActive: Boolean(b.isActive !== false) };
+}
+
 export { shippingFor, formatNGN };
 
 // Export uniqueSlug from products

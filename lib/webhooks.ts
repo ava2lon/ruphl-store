@@ -6,7 +6,8 @@ import { uid } from "./pricing";
 export type WebhookEventType =
   | "product.created" | "product.updated" | "product.approved" | "product.rejected"
   | "inventory.updated" | "inventory.low"
-  | "order.created" | "order.paid" | "order.shipped" | "order.delivered" | "order.cancelled";
+  | "order.created" | "order.paid" | "order.shipped" | "order.delivered" | "order.cancelled"
+  | "promotion.created" | "campaign.created" | "campaign.completed";
 
 export interface WebhookPayload {
   id: string;

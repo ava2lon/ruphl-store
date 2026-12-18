@@ -4,13 +4,30 @@ import { notFound } from "next/navigation";
 import { ChevronRight } from "lucide-react";
 import { getProductBySlug, getProducts, reviewsFor, getCategories } from "@/lib/data";
 import { formatNGN } from "@/lib/pricing";
+import { dbAll } from "@/lib/db";
 import ProductDetail from "@/components/ProductDetail";
 
 export const dynamic = "force-dynamic";
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params; const p = await getProductBySlug(slug);
   if (!p) return { title: "Product not found — RUPHL" };
-  return { title: `${p.name} — ${formatNGN(p.fromPrice)}`, description: p.tagline || p.description, openGraph: { title: p.name + " — RUPHL", description: p.tagline, images: p.images?.[0] ? [p.images[0]] : [] } };
+  const seo = (await dbAll("seo_settings")).find((s: any) => s.target_type === "product" && s.target_id === slug && String(s.sellerId) === String(p.sellerId));
+  const title = (seo?.title || `${p.name} — ${formatNGN(p.fromPrice)}`).slice(0, 160);
+  const description = (seo?.description || p.tagline || p.description || "").slice(0, 300);
+  const base = process.env.NEXT_PUBLIC_SITE_URL || "https://ruphl-store.vercel.app";
+  return {
+    title,
+    description,
+    robots: seo?.noindex ? { index: false, follow: false } : { index: true, follow: true },
+    alternates: { canonical: seo?.canonical_url || `${base}/store/${slug}` },
+    openGraph: {
+      title: seo?.title || p.name + " — RUPHL",
+      description: seo?.description || p.tagline,
+      url: `${base}/store/${slug}`,
+      images: seo?.ogImage ? [{ url: seo.ogImage }] : (p.images?.[0] ? [{ url: p.images[0] }] : []),
+    },
+    twitter: { card: "summary_large_image", title, description },
+  };
 }
 export default async function ProductPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;

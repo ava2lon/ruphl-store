@@ -140,6 +140,7 @@ button{font-family:inherit;cursor:pointer}
 .p-card:hover .imgwrap img{transform:scale(1.04)}
 .badge{position:absolute;top:14px;left:14px;background:#fff;color:var(--ink);font-size:11px;font-weight:700;border-radius:980px;padding:5px 11px;box-shadow:0 2px 8px rgba(0,0,0,.12)}
 .badge-sale{background:#d70015;color:#fff}
+.badge-promo{background:var(--green);color:#fff}
 .wish-btn{position:absolute;top:10px;right:10px;width:36px;height:36px;border-radius:50%;border:0;background:rgba(255,255,255,.9);display:grid;place-items:center;color:var(--ink);box-shadow:0 2px 8px rgba(0,0,0,.10)}
 .wish-btn.active{color:#e3002b}
 .p-info{padding:16px 4px 0}

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ChevronRight, SlidersHorizontal } from "lucide-react";
 import type { Metadata } from "next";
 import { getProducts, getCategories, getBrands } from "@/lib/data";
+import { dbAll } from "@/lib/db";
 import ProductCard from "@/components/ProductCard";
 
 export const dynamic = "force-dynamic";
@@ -17,13 +18,28 @@ export default async function StorePage({ searchParams }: { searchParams: Promis
   const cat = cats.find((c: any) => c.slug === sp.category);
   const filter = sp.filter;
   const page = Math.max(1, Number(sp.page || 1));
-  const { products, total } = await getProducts({
+  const { products: rawProducts, total } = await getProducts({
     category: sp.category || undefined, q: sp.q || undefined, brand: sp.brand || undefined,
     maxPrice: sp.maxPrice ? Number(sp.maxPrice) : undefined, inStock: sp.inStock === "1",
     sellerId: sp.sellerId || undefined, sort: sp.sort || undefined, featured: filter === "featured", isNew: filter === "new", deals: filter === "deals",
     limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE,
   });
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  // eslint-disable-next-line react-hooks/purity
+  const now = Date.now();
+  const allPromos = await dbAll("promotions");
+  const activePromos = allPromos.filter((pr: any) => pr.is_active !== false
+    && (!pr.starts_at || new Date(pr.starts_at).getTime() <= now)
+    && (!pr.ends_at || new Date(pr.ends_at).getTime() >= now));
+  const products = rawProducts.map((p: any) => {
+    const promos = activePromos.filter((pr: any) => {
+      if (pr.sellerId !== p.sellerId) return false;
+      if (Array.isArray(pr.scope_product_ids) && pr.scope_product_ids.length && !pr.scope_product_ids.includes(p.id)) return false;
+      if (pr.scope_category && p.category !== pr.scope_category) return false;
+      return true;
+    });
+    return { ...p, activePromotion: promos.length ? promos[0] : undefined };
+  });
   const presetTitle = filter === "new" ? "New Arrivals" : filter === "featured" ? "Featured" : filter === "deals" ? "Deals & Offers" : sp.q ? `Results for “${sp.q}”` : cat ? cat.name : "Store";
   const presetSub = filter === "deals" ? "Save on selected products — prices include discounts already applied." : cat ? cat.tagline : "The best way to buy the products you love.";
   const linkFor = (p: number) => { const u = new URLSearchParams(Object.entries(sp).filter(([, v]) => v) as any); u.set("page", String(p)); return `/store?${u.toString()}`; };

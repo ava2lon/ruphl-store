@@ -3,6 +3,7 @@ import { ensureSeed, getSellerForUser } from "@/lib/data";
 import { getSessionUser } from "@/lib/auth";
 import { err, ok, body } from "@/lib/api";
 import { uid } from "@/lib/pricing";
+import { dispatchWebhook } from "@/lib/webhooks";
 import { audit } from "@/lib/audit";
 
 async function mySeller() {
@@ -96,6 +97,9 @@ export async function POST(req: Request) {
     if (rec.status === "active" && !rec.startAt) rec.startAt = new Date().toISOString();
     await dbPut("marketing_campaigns", rec.id, rec);
     await audit(a.user.id, a.user.role, "seller.campaign_created", "marketing_campaign", rec.id, { name: rec.name, type: rec.type });
+    if (rec.status === "active" || rec.status === "scheduled") {
+      await dispatchWebhook("campaign.created", { campaign: rec, sellerId: a.seller.id }, a.seller.id);
+    }
     return ok({ campaign: rec }, 201);
   } catch (e: any) {
     return err(e.message || "Invalid campaign.", 400);

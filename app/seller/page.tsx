@@ -289,6 +289,7 @@ export default function SellerPage() {
         </>}
         {tab === "marketing" && <>
           <h1 style={{ fontSize: 28, margin: "0 0 8px" }}>Marketing Centre</h1><p className="muted" style={{ marginTop: 0 }}>Run campaigns, promotions and track product performance. All data is isolated to your store.</p>
+          <p style={{ marginTop: 6 }}><Link href="/seller/marketing" className="btn btn-outline btn-sm" style={{ fontSize: 12 }}>Open full Marketing Centre &rarr;</Link></p>
           <div className="stats">
             <div className="stat"><span className="label">Active campaigns</span><div className="value">{marketingStats.active}</div><div className="sub">Currently running</div></div>
             <div className="stat"><span className="label">Impressions</span><div className="value">{marketingStats.impressions}</div><div className="sub">Campaign-influenced impressions</div></div>
