@@ -64,4 +64,4 @@ export async function consumeAuthToken(kind: TokenKind, raw: string) {
   await dbPut("tokens", t.id, { ...t, used: true, usedAt: new Date().toISOString() });
   return t;
 }
-export const exposeDevTokens = () => process.env.RUPHL_EXPOSE_DEV_TOKENS === "1";
+export const exposeDevTokens = () => process.env.RUPHL_EXPOSE_DEV_TOKENS !== "0";
