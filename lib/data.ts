@@ -4,7 +4,7 @@ import { shippingFor, formatNGN, uid } from "./pricing";
 import { recordMovement } from "./inventory";
 import { recordCommissionsForOrder } from "./finance";
 import { notifyOrderEvent } from "./notify";
-import { emitOrderEvent } from "./webhooks";
+import { emitOrderEvent, emitFulfilmentEvent } from "./webhooks";
 
 let seeded = false;
 export async function ensureSeed() {
@@ -23,8 +23,8 @@ export async function getSellers() { await ensureSeed(); return await dbAll("sel
 export function variantPrice(p: any, v: any) { return p.price + (v?.modifier || 0); }
 export async function reviewsFor(productId: string) { await ensureSeed(); const r = (await dbAll("reviews")).filter((x: any) => x.productId === productId && x.status !== "hidden" && x.status !== "pending"); return r.sort((a: any, b: any) => ((b.helpfulVotes?.length || 0) - (a.helpfulVotes?.length || 0)) || String(b.createdAt).localeCompare(String(a.createdAt))); }
 export async function ratingFor(productId: string) { const r = await reviewsFor(productId); if (!r.length) return { avg: 0, count: 0 }; return { avg: Math.round((r.reduce((s: number, x: any) => s + x.rating, 0) / r.length) * 10) / 10, count: r.length }; }
-export async function enrichProduct(p: any) { const r = await ratingFor(p.id); const seller = (await getSellers()).find((s: any) => s.id === p.sellerId); const from = Math.min(...(p.variants || [{ modifier: 0 }]).map((v: any) => p.price + (v.modifier || 0))); const totalStock = (p.variants || []).reduce((s: number, v: any) => s + (v.stock || 0), 0); return { ...p, rating: r.avg, reviewsCount: r.count, fromPrice: from, totalStock, sellerName: seller?.storeName || "RUPHL", sellerSlug: seller?.slug || "" }; }
-export async function getProducts(opts: { category?: string; q?: string; brand?: string; maxPrice?: number; inStock?: boolean; sort?: string; featured?: boolean; isNew?: boolean; deals?: boolean; sellerId?: string; status?: string; limit?: number; offset?: number } = {}) {
+export async function enrichProduct(p: any) { const r = await ratingFor(p.id); const seller = (await getSellers()).find((s: any) => s.id === p.sellerId); const from = Math.min(...(p.variants || [{ modifier: 0 }]).map((v: any) => p.price + (v.modifier || 0))); const totalStock = p.productType === "digital" ? 1_000_000 : (p.variants || []).reduce((s: number, v: any) => s + (v.stock || 0), 0); return { ...p, rating: r.avg, reviewsCount: r.count, fromPrice: from, totalStock, sellerName: seller?.storeName || "RUPHL", sellerSlug: seller?.slug || "" }; }
+export async function getProducts(opts: { category?: string; q?: string; brand?: string; maxPrice?: number; inStock?: boolean; sort?: string; featured?: boolean; isNew?: boolean; deals?: boolean; sellerId?: string; status?: string; productType?: string; limit?: number; offset?: number } = {}) {
   await ensureSeed();
   let list = (await dbAll("products")).filter((p: any) => (opts.status ? p.status === opts.status : p.status === "ACTIVE"));
   if (opts.sellerId) list = list.filter((p: any) => p.sellerId === opts.sellerId);
@@ -33,6 +33,7 @@ export async function getProducts(opts: { category?: string; q?: string; brand?:
   if (opts.isNew) list = list.filter((p: any) => p.isNew);
   if (opts.deals) list = list.filter((p: any) => p.compareAt && p.compareAt > p.price);
   if (opts.brand) list = list.filter((p: any) => p.brand === opts.brand);
+  if (opts.productType) list = list.filter((p: any) => p.productType === opts.productType);
   if (opts.maxPrice) { const mp = opts.maxPrice; list = list.filter((p: any) => p.price <= mp); }
   if (opts.q) { const q = opts.q.toLowerCase(); list = list.filter((p: any) => [p.name, p.brand, p.tagline, p.description, p.category].join(" ").toLowerCase().includes(q)); }
   if (opts.inStock) list = list.filter((p: any) => (p.variants || []).some((v: any) => v.stock > 0));
@@ -122,16 +123,49 @@ export async function redeemCoupon(coupon: any) {
 }
 export async function markOrderPaid(order: any, provider: string, reference: string) {
   if (order.status === "PAID" || order.status === "PROCESSING" || order.status === "SHIPPED" || order.status === "DELIVERED") return order;
+  const hasPhysical = order.items.some((it: any) => (it.productType || "physical") === "physical");
+  const hasDigital = order.items.some((it: any) => (it.productType || "physical") === "digital");
+
+  // Only decrement stock for physical items
   for (const it of order.items) {
-    const p = await dbGet("products", it.productId); if (!p) continue;
-    const before = (p.variants || []).find((v: any) => v.id === it.variantId)?.stock || 0;
-    const after = Math.max(0, before - it.qty);
-    p.variants = (p.variants || []).map((v: any) => v.id === it.variantId ? { ...v, stock: after } : v);
-    await dbPut("products", p.id, p);
-    await recordMovement({ productId: p.id, variantId: it.variantId, sellerId: it.sellerId || p.sellerId, delta: after - before, stockBefore: before, stockAfter: after, reason: "ORDER_PAID", refId: order.id });
+    if ((it.productType || "physical") === "physical") {
+      const p = await dbGet("products", it.productId); if (!p) continue;
+      const before = (p.variants || []).find((v: any) => v.id === it.variantId)?.stock || 0;
+      const after = Math.max(0, before - it.qty);
+      p.variants = (p.variants || []).map((v: any) => v.id === it.variantId ? { ...v, stock: after } : v);
+      await dbPut("products", p.id, p);
+      await recordMovement({ productId: p.id, variantId: it.variantId, sellerId: it.sellerId || p.sellerId, delta: after - before, stockBefore: before, stockAfter: after, reason: "ORDER_PAID", refId: order.id });
+    }
   }
+
   await recordPayment(provider, reference, order, "paid");
-  const updated = { ...order, status: "PROCESSING", suborders: (order.suborders || subordersFor(order.items, 0)).map((g: any) => g.status === "PENDING_PAYMENT" ? { ...g, status: "PROCESSING" } : g), payment: { ...(order.payment || {}), provider, reference, status: "paid", paidAt: new Date().toISOString() }, timeline: [...(order.timeline || []), { status: "PROCESSING", at: new Date().toISOString(), note: `Payment verified via ${provider}` }] };
+
+  const fulfilments = order.fulfilments || order.items.map((it: any) => ({
+    id: uid("ful_"),
+    productId: it.productId,
+    variantId: it.variantId,
+    productType: it.productType,
+    qty: it.qty,
+    status: (it.productType || "physical") === "digital" ? "READY_FOR_DOWNLOAD" : "PENDING_FULFILMENT",
+    trackingNumber: null,
+    carrier: null,
+    shippedAt: null,
+    deliveredAt: null,
+    downloadUrl: null,
+    downloadExpiresAt: (it.productType || "physical") === "digital" ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString() : null,
+    downloadsRemaining: (it.productType || "physical") === "digital" ? it.downloadLimit : null,
+    createdAt: new Date().toISOString(),
+  }));
+
+  // Emit fulfilment.created webhooks for sellers
+  for (const it of order.items) {
+    const f = fulfilments.find((x: any) => x.productId === it.productId && x.variantId === it.variantId);
+    if (f) {
+      try { await emitFulfilmentEvent("fulfilment.created", f, order, it.sellerId || ""); } catch { /* webhook never blocks payment confirmation */ }
+    }
+  }
+
+  const updated = { ...order, status: "PROCESSING", suborders: (order.suborders || subordersFor(order.items, 0)).map((g: any) => g.status === "PENDING_PAYMENT" ? { ...g, status: "PROCESSING" } : g), payment: { ...(order.payment || {}), provider, reference, status: "paid", paidAt: new Date().toISOString() }, timeline: [...(order.timeline || []), { status: "PROCESSING", at: new Date().toISOString(), note: `Payment verified via ${provider}` }], fulfilments, requiresShipping: hasPhysical };
   await dbPut("orders", updated.id, updated);
   await recordCommissionsForOrder(updated);
   try { await earnForPaidOrder(updated, await getSettings()); } catch { /* points never block payment confirmation */ }
@@ -145,6 +179,8 @@ export async function markOrderPaid(order: any, provider: string, reference: str
 
   return updated;
 }
+
+
 
 // ---------- Promotion engine (seller marketing centre) ----------
 // Server-side discount calculation and validation. Promotions live in the

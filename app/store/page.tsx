@@ -22,6 +22,7 @@ export default async function StorePage({ searchParams }: { searchParams: Promis
     category: sp.category || undefined, q: sp.q || undefined, brand: sp.brand || undefined,
     maxPrice: sp.maxPrice ? Number(sp.maxPrice) : undefined, inStock: sp.inStock === "1",
     sellerId: sp.sellerId || undefined, sort: sp.sort || undefined, featured: filter === "featured", isNew: filter === "new", deals: filter === "deals",
+    productType: sp.productType || undefined,
     limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE,
   });
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -43,7 +44,7 @@ export default async function StorePage({ searchParams }: { searchParams: Promis
   const presetTitle = filter === "new" ? "New Arrivals" : filter === "featured" ? "Featured" : filter === "deals" ? "Deals & Offers" : sp.q ? `Results for “${sp.q}”` : cat ? cat.name : "Store";
   const presetSub = filter === "deals" ? "Save on selected products — prices include discounts already applied." : cat ? cat.tagline : "The best way to buy the products you love.";
   const linkFor = (p: number) => { const u = new URLSearchParams(Object.entries(sp).filter(([, v]) => v) as any); u.set("page", String(p)); return `/store?${u.toString()}`; };
-  const isHome = !sp.q && !sp.category && !filter && !sp.sellerId;
+  const isHome = !sp.q && !sp.category && !filter && !sp.sellerId && !sp.productType;
   return (
     <main style={{ background: "var(--grey)" }}>
       <div className="wrap-wide">
@@ -54,7 +55,9 @@ export default async function StorePage({ searchParams }: { searchParams: Promis
       </div>
       <div className="wrap-wide" style={{ paddingBottom: 90 }}>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 26 }} aria-label="Quick categories">
-          <Link href="/store" className={`chip ${!sp.category && !filter ? "on" : ""}`}>All</Link>
+          <Link href="/store" className={`chip ${!sp.category && !filter && !sp.productType ? "on" : ""}`}>All</Link>
+          <Link href="/store?productType=physical" className={`chip ${sp.productType === "physical" ? "on" : ""}`}>Physical Products</Link>
+          <Link href="/store?productType=digital" className={`chip ${sp.productType === "digital" ? "on" : ""}`}>Digital Products</Link>
           {cats.map((c: any) => <Link key={c.id} href={`/store?category=${c.slug}`} className={`chip ${sp.category === c.slug ? "on" : ""}`}>{c.name}</Link>)}
           <Link href="/store?filter=new" className={`chip ${filter === "new" ? "on" : ""}`}>New</Link>
           <Link href="/store?filter=deals" className={`chip ${filter === "deals" ? "on" : ""}`}>Deals</Link>
@@ -68,6 +71,10 @@ export default async function StorePage({ searchParams }: { searchParams: Promis
             <div className="field-block" style={{ marginBottom: 6 }}><span style={{ display: "flex", gap: 8, alignItems: "center" }}><SlidersHorizontal size={16} /> Filter</span>
               <input className="input" name="q" placeholder="Search products…" defaultValue={sp.q || ""} aria-label="Search" />
             </div>
+            <h4>Product type</h4>
+            <label><input type="radio" name="productType" value="" defaultChecked={!sp.productType} /> All products</label>
+            <label><input type="radio" name="productType" value="physical" defaultChecked={sp.productType === "physical"} /> Physical products</label>
+            <label><input type="radio" name="productType" value="digital" defaultChecked={sp.productType === "digital"} /> Digital products</label>
             <h4>Category</h4>
             <label><input type="radio" name="category" value="" defaultChecked={!sp.category} /> All categories</label>
             {cats.map((c: any) => <label key={c.id}><input type="radio" name="category" value={c.slug} defaultChecked={sp.category === c.slug} /> {c.name}</label>)}

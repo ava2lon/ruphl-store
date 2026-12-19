@@ -7,7 +7,9 @@ export type WebhookEventType =
   | "product.created" | "product.updated" | "product.approved" | "product.rejected"
   | "inventory.updated" | "inventory.low"
   | "order.created" | "order.paid" | "order.shipped" | "order.delivered" | "order.cancelled"
-  | "promotion.created" | "campaign.created" | "campaign.completed";
+  | "promotion.created" | "campaign.created" | "campaign.completed"
+  | "download.created" | "download.completed"
+  | "fulfilment.created" | "fulfilment.shipped";
 
 export interface WebhookPayload {
   id: string;
@@ -155,3 +157,12 @@ export async function emitOrderEvent(event: "order.created" | "order.paid" | "or
   const sellerSuborders = (order.suborders || []).filter((s: any) => s.sellerId === sellerId);
   await dispatchWebhook(event, { order: { ...order, items: sellerItems, suborders: sellerSuborders } }, sellerId);
 }
+
+export async function emitDownloadEvent(event: "download.created" | "download.completed", download: any, order: any, sellerId: string) {
+  await dispatchWebhook(event, { download, order: { id: order.id, userId: order.userId, email: order.email, total: order.total } }, sellerId);
+}
+
+export async function emitFulfilmentEvent(event: "fulfilment.created" | "fulfilment.shipped", fulfilment: any, order: any, sellerId: string) {
+  await dispatchWebhook(event, { fulfilment, order: { id: order.id, userId: order.userId, email: order.email, total: order.total }, productId: fulfilment.productId, variantId: fulfilment.variantId, productType: fulfilment.productType }, sellerId);
+}
+

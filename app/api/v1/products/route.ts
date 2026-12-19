@@ -20,6 +20,7 @@ export async function GET(req: Request) {
   const status = searchParams.get("status") || "ACTIVE";
   const category = searchParams.get("category") || undefined;
   const q = searchParams.get("q") || undefined;
+  const productType = searchParams.get("productType") || undefined;
 
   let products = (await dbAll("products")).filter((p: any) => p.sellerId === auth.sellerId && p.status === status);
   if (category) products = products.filter((p: any) => p.category === category);
@@ -27,6 +28,7 @@ export async function GET(req: Request) {
     const query = q.toLowerCase();
     products = products.filter((p: any) => [p.name, p.brand, p.tagline, p.description, p.category].join(" ").toLowerCase().includes(query));
   }
+  if (productType) products = products.filter((p: any) => p.productType === productType);
 
   const enriched = await Promise.all(products.slice(offset, offset + limit).map(enrichProduct));
   const response = apiOk({ products: enriched, total: products.length, limit, offset });

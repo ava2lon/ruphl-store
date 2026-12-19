@@ -6,7 +6,7 @@ import { recordMovement } from "@/lib/inventory";
 import { audit } from "@/lib/audit";
 import { uid } from "@/lib/pricing";
 import { notifyOrderEvent, notifyRefundParties } from "@/lib/notify";
-import { emitOrderEvent } from "@/lib/webhooks";
+import { emitOrderEvent, emitFulfilmentEvent } from "@/lib/webhooks";
 
 const FLOW = ["PENDING_PAYMENT", "PROCESSING", "READY_FOR_DISPATCH", "SHIPPED", "OUT_FOR_DELIVERY", "DELIVERED"];
 const PAID_STATES = ["PROCESSING", "READY_FOR_DISPATCH", "SHIPPED", "OUT_FOR_DELIVERY", "DELIVERED"];
@@ -161,6 +161,16 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   if (orderStatus === "CANCELLED" && (o.loyaltyPointsSpent || 0) > 0) { try { const { refundSpendForOrder } = await import("@/lib/loyalty"); await refundSpendForOrder(o, 1); } catch {} }
   if (status === "READY_FOR_DISPATCH" || status === "PROCESSING") await notifyOrderEvent(next, "order_processing", `Order ${o.id.slice(0, 12)}... is being prepared`, `Your order ${o.id} is being prepared${b.tracking ? ` -- tracking: ${b.tracking}` : ""}.`, { emailBuyer: true });
   if (status === "SHIPPED") await notifyOrderEvent(next, "shipment_dispatched", `Order ${o.id.slice(0, 12)}... dispatched`, `Your order ${o.id} has been dispatched${next.tracking && next.tracking !== o.tracking ? ` (tracking: ${next.tracking})` : ""}. Expected delivery: ${o.shippingBreakdown?.estimateLabel || "within your delivery window"}.`, { emailBuyer: true });
+  if (status === "SHIPPED") {
+    const shippedSeller = shipSellerId || undefined;
+    const targetItems = o.items.filter((it: any) => it.productType === "physical" && (!shippedSeller || it.sellerId === shippedSeller));
+    for (const it of targetItems) {
+      const f = (o.fulfilments || []).find((x: any) => x.productId === it.productId && x.variantId === it.variantId);
+      if (f) {
+        try { await emitFulfilmentEvent("fulfilment.shipped", f, next, it.sellerId || ""); } catch { /* webhook never blocks fulfilment update */ }
+      }
+    }
+  }
   if (status === "DELIVERED" && orderStatus === "DELIVERED") await notifyOrderEvent(next, "delivered", `Order ${o.id.slice(0, 12)}... delivered`, `Order ${o.id} has been marked delivered.`, { emailBuyer: true, notifySellers: true });
 
   const prevStatus = o.status;

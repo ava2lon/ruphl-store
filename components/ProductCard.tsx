@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { Heart } from "lucide-react";
+import { Heart, Truck, Download } from "lucide-react";
 import { useStore } from "./StoreContext";
 import { formatNGN } from "@/lib/pricing";
 export function Stars({ rating, count }: { rating?: number; count?: number }) {
@@ -14,12 +14,15 @@ export default function ProductCard({ p }: { p: any }) {
   const from = p.fromPrice ?? p.price;
   const discount = p.compareAt ? Math.round((1 - p.price / p.compareAt) * 100) : 0;
   const inStock = (p.totalStock ?? p.variants?.reduce((s: number, v: any) => s + v.stock, 0) ?? 0) > 0;
+  const isDigital = p.productType === "digital";
   return (
     <article className="p-card">
       <div className="imgwrap">
         <Link href={`/store/${p.slug}`} aria-label={p.name}><img src={sized(p.images?.[0], 800)} alt={p.name} loading="lazy" decoding="async" /></Link>
         {discount > 0 && <span className="badge badge-sale">Save {formatNGN(p.compareAt - p.price)}</span>}
         {p.activePromotion && <span className="badge badge-promo">Promo{' '}{p.activePromotion.discountType === "percent" ? p.activePromotion.value + '%' : ''}</span>}
+        {isDigital && <span className="badge badge-digital"><Download size={11} /> Digital</span>}
+        {!isDigital && <span className="badge badge-physical"><Truck size={11} /> Shipped</span>}
         <button className={`wish-btn ${saved ? "active" : ""}`} aria-label={saved ? "Remove from wishlist" : "Save to wishlist"} onClick={() => toggleWish(p.id)}><Heart size={17} fill={saved ? "currentColor" : "none"} /></button>
       </div>
       <div className="p-info">
@@ -35,6 +38,7 @@ export default function ProductCard({ p }: { p: any }) {
           </div>
           <button className="buy-pill" disabled={!inStock} aria-label={inStock ? `Add ${p.name} to bag` : `${p.name} out of stock`} onClick={() => addToBag(p.id)}>{inStock ? "Buy" : "Sold out"}</button>
         </div>
+        <p className="tiny muted" style={{ marginTop: 4 }}>{isDigital ? "Secure download after payment" : "Ships to your address"}</p>
       </div>
     </article>
   );

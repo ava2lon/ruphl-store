@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { LayoutDashboard, Package, ShoppingBag, Store as StoreIcon, Plus, Pencil, Trash2, TrendingUp, AlertTriangle, Banknote, Key, Copy, EyeOff, ExternalLink, Megaphone } from "lucide-react";
+import { LayoutDashboard, Package, ShoppingBag, Store as StoreIcon, Plus, Pencil, Trash2, TrendingUp, AlertTriangle, Banknote, Key, Copy, EyeOff, ExternalLink, Megaphone, Download, Truck, FileText } from "lucide-react";
 import { useStore } from "@/components/StoreContext";
 import { formatNGN } from "@/lib/pricing";
 
@@ -10,6 +10,7 @@ export default function SellerPage() {
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState("");
   const [tab, setTab] = useState("overview");
+  const [productTypeFilter, setProductTypeFilter] = useState<"all" | "physical" | "digital">("all");
   const [storeForm, setStoreForm] = useState({ storeName: "", description: "", bannerUrl: "", logoUrl: "" });
   const [bankForm, setBankForm] = useState({ bankName: "", bankCode: "", accountNumber: "", accountName: "" });
   const [payoutAmount, setPayoutAmount] = useState("");
@@ -166,7 +167,7 @@ export default function SellerPage() {
     loadMarketing();
   }
 
-  const side = [{ id: "overview", label: "Overview", icon: <LayoutDashboard size={17} /> }, { id: "products", label: "Products", icon: <Package size={17} /> }, { id: "orders", label: "Orders", icon: <ShoppingBag size={17} /> }, { id: "store", label: "Store profile", icon: <StoreIcon size={17} /> }, { id: "payouts", label: "Payouts", icon: <Banknote size={17} /> }, { id: "promotions", label: "Promotions", icon: <TrendingUp size={17} /> }, { id: "marketing", label: "Marketing", icon: <Megaphone size={17} /> }, { id: "api", label: "API &amp; Integrations", icon: <ExternalLink size={17} /> }];
+  const side = [{ id: "overview", label: "Overview", icon: <LayoutDashboard size={17} /> }, { id: "products", label: "Products", icon: <Package size={17} /> }, { id: "orders", label: "Orders", icon: <ShoppingBag size={17} /> }, { id: "store", label: "Store profile", icon: <StoreIcon size={17} /> }, { id: "payouts", label: "Payouts", icon: <Banknote size={17} /> }, { id: "promotions", label: "Promotions", icon: <TrendingUp size={17} /> }, { id: "marketing", label: "Marketing", icon: <Megaphone size={17} /> }, { id: "api", label: "API &amp; Integrations", icon: <ExternalLink size={17} /> }, { id: "downloads", label: "Digital Downloads", icon: <Download size={17} /> }, { id: "shipping", label: "Physical Inventory &amp; Shipping", icon: <Truck size={17} /> }];
   return (
     <div className="dash">
       <aside className="dash-side">
@@ -204,11 +205,16 @@ export default function SellerPage() {
         </>}
         {tab === "products" && <>
           <div className="row-between" style={{ marginBottom: 18 }}><div><h1 style={{ fontSize: 28, margin: 0 }}>Products</h1><p className="muted small" style={{ margin: "6px 0 0" }}>Seller edits go back for review before going live.</p></div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10 }}>
+            <button onClick={() => setProductTypeFilter("all")} className={`chip ${productTypeFilter === "all" ? "chip-on" : ""}`}>All</button>
+            <button onClick={() => setProductTypeFilter("physical")} className={`chip ${productTypeFilter === "physical" ? "chip-on" : ""}`}>Physical</button>
+            <button onClick={() => setProductTypeFilter("digital")} className={`chip ${productTypeFilter === "digital" ? "chip-on" : ""}`}>Digital</button>
+          </div>
           <Link href="/seller/products/new" className="btn btn-sm"><Plus size={16} /> New product</Link></div>
-          <div className="panel" style={{ overflowX: "auto" }}><table className="tbl"><thead><tr><th>Product</th><th>Price</th><th>Status</th><th>Stock</th><th></th></tr></thead><tbody>
-            {data.products.map((p: any) => <tr key={p.id}><td><b>{p.name}</b><span className="muted tiny" style={{ display: "block" }}>{p.brand} · {p.category}</span></td><td>{formatNGN(p.price)}</td><td><span className={`pill ${p.status === "ACTIVE" ? "green" : p.status === "PENDING_REVIEW" ? "orange" : "red"}`}>{p.status.replaceAll("_", " ")}</span></td><td>{(p.variants || []).reduce((s2: number, v: any) => s2 + v.stock, 0)}</td>
+          <div className="panel" style={{ overflowX: "auto" }}><table className="tbl"><thead><tr><th>Product</th><th>Type</th><th>Price</th><th>Status</th><th>Stock</th><th></th></tr></thead><tbody>
+            {data.products.filter((p: any) => productTypeFilter === "all" || p.productType === productTypeFilter).map((p: any) => <tr key={p.id}><td><b>{p.name}</b><span className="muted tiny" style={{ display: "block" }}>{p.brand} · {p.category}</span></td><td><span className={`pill ${p.productType === "digital" ? "blue" : "green"}`}>{p.productType === "digital" ? "Digital" : "Physical"}</span></td><td>{formatNGN(p.price)}</td><td><span className={`pill ${p.status === "ACTIVE" ? "green" : p.status === "PENDING_REVIEW" ? "orange" : "red"}`}>{p.status.replaceAll("_", " ")}</span></td><td>{p.productType === "digital" ? "∞" : (p.variants || []).reduce((s2: number, v: any) => s2 + v.stock, 0)}</td>
               <td style={{ whiteSpace: "nowrap" }}><Link href={`/seller/products/${p.id}/edit`} className="icon-btn" aria-label={`Edit ${p.name}`}><Pencil size={16} /></Link><button className="icon-btn" aria-label={`Delete ${p.name}`} onClick={() => deleteProduct(p.id, p.name)}><Trash2 size={16} /></button></td></tr>)}
-          </tbody></table>{data.products.length === 0 && <p className="muted" style={{ padding: 16 }}>No products yet — create your first listing.</p>}</div>
+          </tbody></table>{data.products.filter((p: any) => productTypeFilter === "all" || p.productType === productTypeFilter).length === 0 && <p className="muted" style={{ padding: 16 }}>No {productTypeFilter === "all" ? "products" : productTypeFilter} products yet.</p>}</div>
         </>}
         {tab === "orders" && <>
           <h1 style={{ fontSize: 28, marginTop: 0 }}>Orders</h1><p className="muted small">Only orders containing your items are shown. Amounts are your items’ share.</p>
@@ -420,6 +426,44 @@ export default function SellerPage() {
               )}
             </div>
           </div>
+        </>}
+        {tab === "downloads" && <>
+          <h1 style={{ fontSize: 28, marginTop: 0 }}>Digital Downloads</h1>
+          <p className="muted small" style={{ marginBottom: 22 }}>Secure download activity for your digital products. Links are single-use, expiring and never expose permanent file URLs.</p>
+          {(!data || !data.analyticsExtras) ? <div className="skel" style={{ height: 260 }} /> : <>
+            <div className="stats">
+              <div className="stat"><span className="label">Download links generated</span><div className="value">{data.analyticsExtras.digitalDownloads.total}</div><div className="sub">Signed, expiring links</div></div>
+              <div className="stat"><span className="label">Downloads completed</span><div className="value">{data.analyticsExtras.digitalDownloads.used}</div><div className="sub">Buyer file retrievals</div></div>
+              <div className="stat"><span className="label">Digital revenue</span><div className="value">{formatNGN(data.analyticsExtras.typeBreakdown.digital.revenue)}</div><div className="sub">{data.analyticsExtras.typeBreakdown.digital.units} units sold</div></div>
+              <div className="stat"><span className="label">Live digital products</span><div className="value">{data.analyticsExtras.typeBreakdown.digital.active}</div><div className="sub">of {data.analyticsExtras.typeBreakdown.digital.products} listed</div></div>
+            </div>
+            <div className="panel"><h3 style={{ marginTop: 0, fontSize: 16 }}>Recent downloads</h3>
+              {data.analyticsExtras.digitalDownloads.recent.length > 0 ? (
+                <div style={{ overflowX: "auto" }}><table className="tbl"><thead><tr><th>Product</th><th>Buyer</th><th>File</th><th>Status</th><th>At</th></tr></thead><tbody>
+                  {data.analyticsExtras.digitalDownloads.recent.map((d: any, i: number) => <tr key={i}><td><b>{d.productId}</b></td><td>{String(d.userId || "").slice(0, 12)}…</td><td>{d.fileName}</td><td><span className={`pill ${d.usedAt ? "green" : "orange"}`}>{d.usedAt ? "Delivered" : "Pending"}</span></td><td className="small">{d.createdAt ? new Date(d.createdAt).toLocaleString() : "—"}</td></tr>)}
+                </tbody></table></div>
+              ) : <p className="muted small" style={{ padding: 16 }}>No download activity yet.</p>}
+            </div>
+          </>}
+        </>}
+        {tab === "shipping" && <>
+          <h1 style={{ fontSize: 28, marginTop: 0 }}>Physical Inventory &amp; Shipping</h1>
+          <p className="muted small" style={{ marginBottom: 22 }}>Stock movements and fulfilment status for your physical products.</p>
+          {(!data || !data.analyticsExtras) ? <div className="skel" style={{ height: 260 }} /> : <>
+            <div className="stats">
+              <div className="stat"><span className="label">Physical products</span><div className="value">{data.analyticsExtras.typeBreakdown.physical.active}</div><div className="sub">of {data.analyticsExtras.typeBreakdown.physical.products} listed</div></div>
+              <div className="stat"><span className="label">Physical revenue</span><div className="value">{formatNGN(data.analyticsExtras.typeBreakdown.physical.revenue)}</div><div className="sub">{data.analyticsExtras.typeBreakdown.physical.units} units sold</div></div>
+              <div className="stat"><span className="label">Orders to ship</span><div className="value">{data.analyticsExtras.shipping.pendingShip}</div><div className="sub">Processing / ready for dispatch</div></div>
+              <div className="stat"><span className="label">Delivered</span><div className="value">{data.analyticsExtras.shipping.delivered}</div><div className="sub">Physical orders completed</div></div>
+            </div>
+            <div className="panel"><h3 style={{ marginTop: 0, fontSize: 16 }}>Low stock (physical)</h3>
+              {(data.lowStock && data.lowStock.length > 0 ? data.lowStock : []).map((x: any, i: number) => <p key={i} className="small" style={{ margin: "7px 0" }}><b>{x.name}</b> — {x.variantLabel}: <span style={{ color: "var(--red)", fontWeight: 700 }}>{x.stock} left</span> <Link href={`/seller/products/${x.productId}/edit`} className="chevron-link" style={{ fontSize: 13, marginLeft: 8 }}>Restock</Link></p>)}</div>
+            <div className="panel"><h3 style={{ marginTop: 0, fontSize: 16 }}>Shipping status</h3>
+              <div className="stats">
+                {Object.entries(data.analyticsExtras.shipping.byStatus || {}).map(([status, count]: any) => <div key={status} className="stat"><span className="label">{status.replaceAll("_", " ")}</span><div className="value">{count}</div></div>)}
+              </div>
+            </div>
+          </>}
         </>}
       </main>
     </div>

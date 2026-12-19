@@ -10,6 +10,7 @@ import { shippingFeeFor, estimatedDelivery } from "@/lib/shipping";
 import { notifyOrderEvent } from "@/lib/notify";
 import { loyaltyConfig, getLoyaltyProfile, spendForOrder, pointsDiscountFor } from "@/lib/loyalty";
 import { recordEvent } from "@/lib/discovery";
+import { emitOrderEvent } from "@/lib/webhooks";
 
 export async function GET(req: Request) {
   await ensureSeed();
@@ -25,6 +26,7 @@ export async function GET(req: Request) {
   orders.sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)));
   return ok({ orders });
 }
+
 export async function POST(req: Request) {
   await ensureSeed();
   const b = await body(req);
@@ -40,17 +42,25 @@ export async function POST(req: Request) {
   const cart = await getCart(key);
   if (!cart.items.length) return err("Your bag is empty.");
   const addr = b.address || {};
-  if (!addr.fullName || !addr.line1 || !addr.city) return err("Delivery name, address and city are required.");
   const email = String((user?.email) || b.email || "").trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return err("A valid email is required for payment and order updates.");
+
   // Re-price and re-validate every line server-side — never trust client prices.
   const items = [];
+  let hasPhysical = false, hasDigital = false;
   for (const it of cart.items) {
     const p = await dbGet("products", it.productId); if (!p || p.status !== "ACTIVE") return err(`"${it.name}" is no longer available.`, 409);
     const v = (p.variants || []).find((x: any) => x.id === it.variantId); if (!v) return err(`Option for "${it.name}" is unavailable.`, 409);
-    if (it.qty > v.stock) return err(`Only ${v.stock} available for "${it.name}".`, 409);
-    items.push({ productId: p.id, slug: p.slug, name: p.name, image: p.images?.[0] || "", variantId: v.id, variantLabel: v.label, price: p.price + (v.modifier || 0), qty: it.qty, sellerId: p.sellerId || "", category: p.category || "" });
+    const pt = p.productType || "physical";
+    if (pt === "physical") {
+      if (it.qty > v.stock) return err(`Only ${v.stock} available for "${it.name}".`, 409);
+      hasPhysical = true;
+    } else {
+      hasDigital = true;
+    }
+    items.push({ productId: p.id, slug: p.slug, name: p.name, image: p.images?.[0] || "", variantId: v.id, variantLabel: v.label, price: p.price + (v.modifier || 0), qty: it.qty, sellerId: p.sellerId || "", category: p.category || "", productType: p.productType || "physical", fileUrl: (p.productType || "physical") === "digital" ? p.fileUrl : undefined, fileMime: (p.productType || "physical") === "digital" ? p.fileMime : undefined, fileName: (p.productType || "physical") === "digital" ? p.fileName : undefined, downloadLimit: (p.productType || "physical") === "digital" ? p.downloadLimit : undefined, downloadExpiry: (p.productType || "physical") === "digital" ? p.downloadExpiry : undefined });
   }
+
   const subtotal = items.reduce((s: number, i: any) => s + i.price * i.qty, 0);
   const couponCode = String(b.couponCode || "").trim().toUpperCase();
   const promotionCode = String(b.promotionCode || "").trim().toUpperCase();
@@ -74,7 +84,7 @@ export async function POST(req: Request) {
     discount = cd.discount || 0;
     appliedCode = cd.coupon ? cd.coupon.code : undefined;
   }
-  // Loyalty redemption: validated server-side against the ledger balance.
+
   const settings0 = await getSettings();
   const lcfg = loyaltyConfig(settings0);
   let pointsToRedeem = 0, pointsDiscount = 0;
@@ -87,31 +97,66 @@ export async function POST(req: Request) {
       if (pointsDiscount <= 0) { pointsToRedeem = 0; }
     }
   }
+
   const settings = await getSettings();
-  const method = ["standard", "express", "pickup"].includes(b.shippingMethod) ? b.shippingMethod : "standard";
-  const { fee: shipping, freeShipping } = shippingFeeFor(subtotal - discount - pointsDiscount, method, addr.state ? String(addr.state) : undefined, settings);
-  const estimate = estimatedDelivery(method);
+  const shippingAddress = b.address || {};
+
+  // Digital-only carts don't require shipping address or shipping method
+  let shippingMethod = "standard";
+  let shippingFee = 0;
+  let freeShipping = false;
+  let estimated = null;
+
+  if (hasPhysical) {
+    shippingMethod = ["standard", "express", "pickup"].includes(b.shippingMethod) ? b.shippingMethod : "standard";
+    if (!shippingAddress.fullName || !shippingAddress.line1 || !shippingAddress.city) return err("Delivery name, address and city are required for physical items.");
+    const { fee: shipping, freeShipping: fs } = shippingFeeFor(subtotal - discount - pointsDiscount, shippingMethod, addr.state ? String(addr.state) : undefined, settings);
+    shippingFee = shipping;
+    freeShipping = fs;
+    estimated = estimatedDelivery(shippingMethod);
+  }
+
   const provider = b.provider === "flutterwave" ? "flutterwave" : "paystack";
   const id = uid("ord");
+
+  // Build fulfilment records per item type
+  const fulfilments = items.map((it) => ({
+    id: uid("ful_"),
+    productId: it.productId,
+    variantId: it.variantId,
+    productType: it.productType,
+    qty: it.qty,
+    status: it.productType === "digital" ? "READY_FOR_DOWNLOAD" : "PENDING_FULFILMENT",
+    trackingNumber: null,
+    carrier: null,
+    shippedAt: null,
+    deliveredAt: null,
+    downloadUrl: null, // Populated after payment verification with signed URL
+    downloadExpiresAt: null,
+    downloadsRemaining: it.productType === "digital" ? it.downloadLimit : null,
+    createdAt: new Date().toISOString(),
+  }));
+
   const order: any = {
-    id, userId: user?.id || ("guest:" + email), userName: user?.name || addr.fullName, email,
-    items, subtotal, discount, couponCode: discount && couponCode ? couponCode : undefined, promotionCode: discount && promotionCode ? appliedCode : undefined, promotionId: promotion?.id, promotionDiscount: discount && promotion ? discount : undefined, promotionDiscountByItem: promotion && promotionDiscountByItem.length ? promotionDiscountByItem : undefined, pointsDiscount, loyaltyPointsSpent: pointsToRedeem, shipping, total: subtotal - discount - pointsDiscount + shipping, currency: "NGN", status: "PENDING_PAYMENT",
+    id, userId: user?.id || ("guest:" + email), userName: user?.name || shippingAddress.fullName || "", email,
+    items, subtotal, discount, couponCode: discount && couponCode ? couponCode : undefined, promotionCode: discount && promotionCode ? appliedCode : undefined, promotionId: promotion?.id, promotionDiscount: discount && promotion ? discount : undefined, promotionDiscountByItem: promotion && promotionDiscountByItem.length ? promotionDiscountByItem : undefined, pointsDiscount, loyaltyPointsSpent: pointsToRedeem, shipping: shippingFee, total: subtotal - discount - pointsDiscount + shippingFee, currency: "NGN", status: "PENDING_PAYMENT",
     suborders: buildSuborders(items, settings), shipments: [], idempotencyKey: idemKey || undefined, refundedTotal: 0,
-    shippingBreakdown: { method, fee: shipping, freeShipping, estimatedFrom: estimate.from, estimatedTo: estimate.to, estimateLabel: estimate.label },
-    shippingMethod: method, address: { fullName: addr.fullName, phone: addr.phone || "", line1: addr.line1, line2: addr.line2 || "", city: addr.city, state: addr.state || "", country: addr.country || "Nigeria" },
+    shippingBreakdown: { method: shippingMethod, fee: shippingFee, freeShipping, estimatedFrom: estimated?.from, estimatedTo: estimated?.to, estimateLabel: estimated?.label },
+    shippingMethod, address: shippingAddress,
+    fulfilments,
     payment: { provider, reference: "RPH-" + id.slice(-10).toUpperCase() + "-" + Date.now().toString(36).toUpperCase(), status: "pending" },
-    tracking: "Not shipped yet", timeline: [{ status: "PENDING_PAYMENT", at: new Date().toISOString(), note: "Order created — awaiting payment" }], createdAt: new Date().toISOString(),
+    tracking: hasPhysical ? "Not shipped yet" : "Not applicable",
+    requiresShipping: hasPhysical,
+    timeline: [{ status: "PENDING_PAYMENT", at: new Date().toISOString(), note: "Order created — awaiting payment" }], createdAt: new Date().toISOString(),
   };
   await dbPut("orders", id, order);
   if (cd?.coupon) await redeemCoupon(cd.coupon);
   if (promotion) await redeemPromotion(promotion, id, user?.id || "", discount);
   if (pointsToRedeem > 0 && user) await spendForOrder(user.id, pointsToRedeem, id, settings);
   await recordEvent({ type: "checkout_start", userId: user?.id || "", sessionId: "" }).catch(() => {});
-  await audit(user?.id || null, user?.role, "order.created", "order", id, { total: order.total, discount, sellers: order.suborders.map((g: any) => g.sellerId) });
+  await audit(user?.id || null, user?.role, "order.created", "order", id, { total: order.total, discount, sellers: order.suborders.map((g: any) => g.sellerId), hasPhysical, hasDigital });
   await notifyOrderEvent(order, "order_confirmation", `Order ${id.slice(0, 12)}… created — awaiting payment`, `Order ${id} totals NGN ${order.total.toLocaleString("en-NG")}${discount ? ` (including your NGN ${discount.toLocaleString("en-NG")} coupon discount)` : ""}. Complete payment to confirm; sellers are notified as soon as payment is verified.`, { emailBuyer: true, notifySellers: true });
-  // Affiliate attribution: buyers who arrived via an affiliate tracking link
-  // (ruphl_ref cookie set by /r/<slug>) have their sale attributed pending
-  // seller approval after payment is verified.
+
   try {
     const cookie = (await cookies()).get("ruphl_ref")?.value;
     if (cookie) {

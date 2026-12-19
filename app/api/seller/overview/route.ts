@@ -54,7 +54,42 @@ export async function GET() {
   const outOfStock = products.flatMap((p: any) => (p.variants || []).filter((v: any) => v.stock === 0).map((v: any) => ({ productId: p.id, name: p.name, variantLabel: v.label })));
   const promotions = (await dbAll("coupons")).filter((c: any) => c.sellerId === seller.id);
   const payouts = (await dbAllPayouts("payouts")).filter((x: any) => x.sellerId === seller.id).sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 20);
-  return ok({ seller: { ...seller, payoutBank: maskBankProfile(seller) }, balances, payouts, analytics: { totalViews: Object.values(viewsBy).reduce((s2: number, n: any) => s2 + n, 0), totalAddToCart: Object.values(cartsBy).reduce((s2: number, n: any) => s2 + n, 0), productPerformance, outOfStock }, reviewInsights, promotions, commissionPercent: comm, stats: { products: products.length, activeProducts: products.filter((p: any) => p.status === "ACTIVE").length, orders: orders.length, grossSales: gross, commission: Math.round(gross * comm / 100), payout: gross - Math.round(gross * comm / 100), lowStock: lowStock.length, byStatus }, products, orders: orders.sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 20), productSales: Object.values(byProduct).sort((a: any, b: any) => b.revenue - a.revenue), lowStock, monthlyRevenue, movements });
+  // ---- Product type breakdown (digital vs physical) ----
+  const typeBreakdown = { physical: { products: 0, active: 0, revenue: 0, units: 0 }, digital: { products: 0, active: 0, revenue: 0, units: 0 } };
+  for (const p of products) {
+    const t = p.productType === "digital" ? "digital" : "physical";
+    typeBreakdown[t].products += 1;
+    if (p.status === "ACTIVE") typeBreakdown[t].active += 1;
+  }
+  for (const o of paid) for (const i of o.items.filter((x: any) => x.sellerId === seller.id)) {
+    const t = i.productType === "digital" ? "digital" : "physical";
+    typeBreakdown[t].revenue += i.price * i.qty;
+    typeBreakdown[t].units += i.qty;
+  }
+
+  // ---- Digital download analytics ----
+  const myDigitalIds = new Set(products.filter((p: any) => p.productType === "digital").map((p: any) => p.id));
+  const digitalDownloads = (await dbAll("digital_downloads")).filter((d: any) => myDigitalIds.has(d.productId));
+  const downloadRevenue = digitalDownloads.reduce((s2: number, d: any) => {
+    const o = (allOrders || []).find((x: any) => x.id === d.orderId);
+    return s2 + (o ? 0 : 0);
+  }, 0);
+  const recentDownloads = digitalDownloads
+    .sort((a: any, b: any) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
+    .slice(0, 10)
+    .map((d: any) => ({ productId: d.productId, fileName: d.fileName, userId: d.userId, usedAt: d.usedAt, downloadCount: d.downloadCount, createdAt: d.createdAt }));
+
+  // ---- Physical shipping analytics ----
+  const physicalOrders = orders.filter((o: any) => o.items.some((i: any) => i.sellerId === seller.id && i.productType === "physical"));
+  const shippingByStatus: Record<string, number> = {};
+  for (const o of physicalOrders) shippingByStatus[o.status] = (shippingByStatus[o.status] || 0) + 1;
+  const pendingShip = physicalOrders.filter((o: any) => ["PROCESSING", "READY_FOR_DISPATCH"].includes(o.status)).length;
+  const shipped = physicalOrders.filter((o: any) => ["SHIPPED", "OUT_FOR_DELIVERY"].includes(o.status)).length;
+  const delivered = physicalOrders.filter((o: any) => o.status === "DELIVERED").length;
+
+  const analyticsExtras = { typeBreakdown, digitalDownloads: { total: digitalDownloads.length, used: digitalDownloads.filter((d: any) => d.usedAt).length, revenue: downloadRevenue, recent: recentDownloads }, shipping: { total: physicalOrders.length, pendingShip, shipped, delivered, byStatus: shippingByStatus } };
+
+  return ok({ seller: { ...seller, payoutBank: maskBankProfile(seller) }, balances, payouts, analyticsExtras, analytics: { totalViews: Object.values(viewsBy).reduce((s2: number, n: any) => s2 + n, 0), totalAddToCart: Object.values(cartsBy).reduce((s2: number, n: any) => s2 + n, 0), productPerformance, outOfStock }, reviewInsights, promotions, commissionPercent: comm, stats: { products: products.length, activeProducts: products.filter((p: any) => p.status === "ACTIVE").length, orders: orders.length, grossSales: gross, commission: Math.round(gross * comm / 100), payout: gross - Math.round(gross * comm / 100), lowStock: lowStock.length, byStatus }, products, orders: orders.sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 20), productSales: Object.values(byProduct).sort((a: any, b: any) => b.revenue - a.revenue), lowStock, monthlyRevenue, movements });
 }
 
 export async function PATCH(req: Request) {
